@@ -106,7 +106,7 @@ try {
     Write-Host ""
     Write-Host "Quick Test in CMD or PowerShell:" -ForegroundColor Yellow
     Write-Host "  companion health"
-    Write-Host "  companion ui true"
+    Write-Host "  companion ui interactive"
     Write-Host ""
 
 } finally {

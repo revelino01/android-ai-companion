@@ -61,11 +61,12 @@ def search_nodes(node, query, query_type="any"):
     results = []
     text = node.get("text", "")
     desc = node.get("contentDescription", "")
+    label = node.get("label", "")  # filter=interactive: text gathered from inside the node
     view_id = node.get("viewId", "")
     q = query.lower()
 
     matched = False
-    if query_type in ("any", "text") and (q in text.lower() or q in desc.lower()):
+    if query_type in ("any", "text") and (q in text.lower() or q in desc.lower() or q in label.lower()):
         matched = True
     elif query_type in ("any", "id") and q in view_id.lower():
         matched = True
@@ -75,6 +76,7 @@ def search_nodes(node, query, query_type="any"):
         results.append({
             "text": text,
             "contentDescription": desc,
+            "label": label,
             "viewId": view_id,
             "className": node.get("className", ""),
             "bounds": node.get("bounds", ""),
@@ -100,11 +102,12 @@ def main():
 
     # ui
     ui_parser = subparsers.add_parser("ui", help="Dump or query the accessibility UI hierarchy")
-    ui_parser.add_argument("prune", nargs="?", choices=["true", "false"], default=None, help="Prune empty container nodes (true/false, default: true)")
-    ui_parser.add_argument("--find", help="Find node by text, description, or viewId")
+    ui_parser.add_argument("filter", choices=["all", "interactive"], help="Required, no default. all = full tree incl. display-only nodes (text, images, health/progress bars); interactive = only nodes you can tap, type into, scroll, check or adjust")
+    ui_parser.add_argument("prune", nargs="?", choices=["true", "false"], default=None, help="With 'all': prune empty container nodes (true/false, default: true)")
+    ui_parser.add_argument("--find", help="Find node by text, description, label, or viewId")
     ui_parser.add_argument("--click", action="store_true", help="Click the first found match")
     ui_parser.add_argument("--depth", type=int, default=50, help="Max tree depth (default: 50)")
-    ui_parser.add_argument("--no-prune", action="store_true", help="Do not prune empty container nodes")
+    ui_parser.add_argument("--no-prune", action="store_true", help="With 'all': do not prune empty container nodes")
 
     # tap
     tap_parser = subparsers.add_parser("tap", help="Tap screen coordinates")
@@ -221,7 +224,7 @@ def main():
 
     elif args.command == "ui":
         prune = "false" if (args.no_prune or args.prune == "false") else "true"
-        res = make_request(base_url, f"/ui?depth={args.depth}&prune={prune}")
+        res = make_request(base_url, f"/ui?filter={args.filter}&depth={args.depth}&prune={prune}")
         if not res.get("success"):
             print(json.dumps(res, indent=2))
             sys.exit(1)

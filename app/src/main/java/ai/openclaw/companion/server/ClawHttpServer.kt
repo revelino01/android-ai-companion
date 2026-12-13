@@ -149,12 +149,25 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
     // ─── UI Tree ──────────────────────────────────────────────
 
     private fun getUiTree(params: Map<String, String>): Response {
+        // filter is required, with no default: the caller must choose all or interactive.
+        val mode = when (val parsed = UiTreeFilter.parse(params[UiTreeFilter.PARAM])) {
+            is UiTreeFilter.Parsed.Error -> return errorResponse(400, parsed.message)
+            is UiTreeFilter.Parsed.Ok -> parsed.mode
+        }
+
         val service = ClawAccessibilityService.instance
             ?: return errorResponse(503, "Accessibility service not enabled")
 
         val maxDepth = params["depth"]?.toIntOrNull() ?: 50
-        val prune = params["prune"]?.toBooleanStrictOrNull() ?: false
-        val treeMap = service.dumpUiMap(maxDepth, prune)
+        val treeMap = when (mode) {
+            UiTreeFilter.Mode.ALL -> {
+                val prune = params["prune"]?.toBooleanStrictOrNull() ?: false
+                service.dumpUiMap(maxDepth, prune)
+            }
+            // prune does not apply: non-interactive nodes are dropped anyway, and their
+            // text is still needed to label clickable containers.
+            UiTreeFilter.Mode.INTERACTIVE -> UiTreeFilter.interactiveOnly(service.dumpUiMap(maxDepth, false))
+        }
         return json(ApiResponse(true, treeMap))
     }
 

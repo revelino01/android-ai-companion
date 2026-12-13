@@ -161,6 +161,13 @@ class ClawAccessibilityService : AccessibilityService() {
 
         if (node.isCheckable) result["checked"] = node.isChecked
         if (node.isSelected) result["selected"] = true
+        // Extra action flags, only written when true, so filter=interactive can see every
+        // node an agent can act on (not just clickable/scrollable ones).
+        if (node.isLongClickable) result["longClickable"] = true
+        if (node.isEditable) result["editable"] = true
+        if (node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id }) {
+            result["adjustable"] = true
+        }
         if (children.isNotEmpty()) {
             result["children"] = children
         }

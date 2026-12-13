@@ -33,10 +33,11 @@ if /i "%CMD%"=="device" (
     exit /b 0
 )
 if /i "%CMD%"=="ui" (
+    set "FILTER=%~2"
     set "PRUNE=true"
-    if not "%~2"=="" set "PRUNE=%~2"
+    if not "%~3"=="" set "PRUNE=%~3"
     setlocal enabledelayedexpansion
-    curl.exe -s "!BASE_URL!/ui?prune=!PRUNE!"
+    curl.exe -s "!BASE_URL!/ui?filter=!FILTER!&prune=!PRUNE!"
     endlocal
     echo.
     exit /b 0
@@ -170,5 +171,5 @@ exit /b 0
 echo AI Companion CLI (Windows CMD)
 echo.
 echo Usage: companion ^<command^> [args...]
-echo Commands: health, device, ui [prune], tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse [lines], parse-tap ^<parseId^> ^<id^>, notifications, clipboard [text], stop
+echo Commands: health, device, ui ^<all^|interactive^> [prune], tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse [lines], parse-tap ^<parseId^> ^<id^>, notifications, clipboard [text], stop
 exit /b 1

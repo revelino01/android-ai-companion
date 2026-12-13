@@ -11,7 +11,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | API | Method | Description |
 |-----|--------|-------------|
 | `/` or `/health` | GET | Health check & service status |
-| `/ui` | GET | Full accessibility tree as JSON (`?depth=50&prune=true`) |
+| `/ui` | GET | Accessibility tree as JSON. `filter=all` (full tree) or `filter=interactive` (actionable nodes only) is required (`?filter=all&depth=50&prune=true`) |
 | `/ui/find` | POST | Find nodes by `viewId` or `text` |
 | `/ui/click` | POST | Click by `viewId` or `x,y` coordinates |
 | `/tap` | POST | Tap at `x,y` coordinates |
@@ -84,7 +84,7 @@ The installer automatically:
 2. Installs the `companion` command globally into your `PATH` so your agent or terminal can execute automation tasks directly:
    ```bash
    companion health
-   companion ui true
+   companion ui interactive
    companion tap 540 1200
    companion screenshot screen.jpg
    companion parse --find "Play" --click   # -parse APK only
@@ -124,8 +124,9 @@ curl -s http://localhost:18790/health | jq
 # Health check
 curl -s http://localhost:18790/ | jq
 
-# Get UI tree (with empty containers pruned for smaller payload)
-curl -s "http://localhost:18790/ui?prune=true" | jq
+# Get UI tree: filter is required (all or interactive), there is no default
+curl -s "http://localhost:18790/ui?filter=all&prune=true" | jq
+curl -s "http://localhost:18790/ui?filter=interactive" | jq
 
 # Tap coordinates
 curl -s -X POST http://localhost:18790/tap -H 'Content-Type: application/json' -d '{"x":540,"y":1200}'

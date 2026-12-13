@@ -38,7 +38,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | :--- | :--- | :--- |
 | `health` | — | Check server health, accessibility, and notification listener status |
 | `device` | — | Get screen resolution (`widthPixels`, `heightPixels`), model, and Android SDK |
-| `ui` | `[true\|false] [--find <query>] [--click] [--depth N] [--no-prune]` | Dump UI tree, search nodes by text/description/viewId, and optionally click the first match |
+| `ui` | `<all\|interactive> [--find <query>] [--click] [--depth N] [--no-prune]` | Dump UI tree, search nodes by text/description/viewId/label, and optionally click the first match. `all` or `interactive` is required on every call (see section 3) |
 | `tap` | `<x> <y>` | Tap exact screen coordinates |
 | `longpress` | `<x> <y> [--duration 800]` | Long press at coordinates |
 | `swipe` | `<x1> <y1> <x2> <y2> [--duration 300]` | Drag from `(x1, y1)` to `(x2, y2)` |
@@ -64,9 +64,13 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 
 | Strategy | When to Use | Advantages |
 | :--- | :--- | :--- |
-| **UI Hierarchy (`companion ui`)** | **Default choice** for apps, settings, forms, chat apps, and system UI. | Fast (<50ms), exact bounds/centers, `--find` & `--click` support, no OCR needed. |
+| **UI Hierarchy (`companion ui all\|interactive`)** | **Default choice** for apps, settings, forms, chat apps, and system UI. | Fast (<50ms), exact bounds/centers, `--find` & `--click` support, no OCR needed. |
 | **Parse (`companion parse`)** | Games, canvases, maps, WebViews: anywhere the UI tree is empty or incomplete. | Tap centers from pixels, on-device. Takes seconds. Icons without text have empty `text`. Needs the `-parse` APK. |
 | **Screenshot (`companion screenshot`)** | Games, custom canvases, image viewers, maps, or visual verification. | Shows true pixel rendering when accessibility nodes are obscured. |
+
+**Every `companion ui` call must say `all` or `interactive`.** There is no default; leaving it out is an error.
+- `interactive`: only nodes you can tap, long press, type into, scroll, check or slide. Use it to find something to act on. A clickable row with no text of its own gets a `label` made from the text inside it, and `--find` searches that label too.
+- `all`: every node, including display-only ones (plain text, images, scores, health bars, progress bars, status values). Use it to read what the screen shows, or when `interactive` doesn't list what you expected.
 
 ---
 
@@ -89,14 +93,14 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 ### Flow 2: Locate & Click Elements Quickly
 1. **Find and click in one command**:
    ```bash
-   companion ui --find "Search" --click
+   companion ui interactive --find "Search" --click
    ```
 2. **Or inspect matching bounds/centers manually**:
    ```bash
-   companion ui --find "Send"
+   companion ui interactive --find "Send"
    companion tap <center_x> <center_y>
    ```
-   Node bounds format is `"left,top,right,bottom"`; `companion ui --find` automatically computes `"center": [cx, cy]`.
+   Node bounds format is `"left,top,right,bottom"`; `companion ui <all|interactive> --find` automatically computes `"center": [cx, cy]`.
 
 ### Flow 3: Form Input & Typing
 1. Tap the text field first (or target its `viewId` directly):
@@ -171,6 +175,6 @@ Use `companion press <key>` for hardware and system navigation:
 ---
 
 ## 6. Robustness Guidelines
-- **Always Prune Empty Nodes**: `companion ui` prunes empty layout containers by default (`prune=true`). Pass `--no-prune` only if structural hierarchy debugging is required.
+- **Always Prune Empty Nodes**: `companion ui all` prunes empty layout containers by default (`prune=true`). Pass `--no-prune` only if structural hierarchy debugging is required. (`interactive` has no empty containers to prune.)
 - **Dynamic Content**: After tapping buttons or launching apps that trigger transitions, pause `0.5–2s` before querying `companion ui` again.
-- **Coordinate Scaling**: Always use the screen dimensions reported by `companion device` and the node centers returned by `companion ui --find`.
+- **Coordinate Scaling**: Always use the screen dimensions reported by `companion device` and the node centers returned by `companion ui <all|interactive> --find`.

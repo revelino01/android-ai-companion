@@ -58,8 +58,12 @@ Remotely shuts down the HTTP server and releases WakeLock.
 ### `GET /ui`
 Dumps the current screen accessibility hierarchy tree.
 - **Query Parameters**:
+  - `filter` (**required**, no default): `all` or `interactive`. Missing or any other value returns `400` with an error naming both choices.
+    - `all`: the full tree, including display-only nodes (text, images, health bars, progress bars).
+    - `interactive`: only nodes that are `clickable`, `longClickable`, `editable`, `scrollable`, checkable (have `checked`) or `adjustable` (sliders). The window root is always kept, and each kept node's `children` are the nearest interactive nodes inside it. An interactive node with no `text` and no `contentDescription` of its own gets `label`: the text of the display-only nodes inside it (up to 200 characters).
   - `depth` (int, default `50`): Maximum traversal depth.
-  - `prune` (bool, default `false`): If `true`, strips empty structural container nodes without text/actions to drastically reduce payload size.
+  - `prune` (bool, default `false`): With `filter=all`, if `true`, strips empty structural container nodes without text/actions to drastically reduce payload size. Ignored with `filter=interactive`.
+- **Error** (no or bad `filter`): `400` `{"success": false, "error": "Missing or invalid \"filter\". Choose one: filter=all (...) or filter=interactive (...)."}`
 - **Node Structure**:
   ```json
   {
@@ -74,6 +78,7 @@ Dumps the current screen accessibility hierarchy tree.
     "children": []
   }
   ```
+  Only written when true: `selected`, `longClickable`, `editable`, `adjustable`. `checked` is present only on checkable nodes. `label` appears only with `filter=interactive`.
 - **Bounds Format**: `"left,top,right,bottom"`.
   - Center X: `(left + right) / 2`
   - Center Y: `(top + bottom) / 2`

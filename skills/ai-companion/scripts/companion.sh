@@ -44,7 +44,9 @@ Usage: companion.sh <command> [arguments...]
 Commands:
   health                     Check companion server health and status
   device                     Get device resolution, model, and OS version
-  ui [prune]                 Dump accessibility UI hierarchy (default prune=true)
+  ui <all|interactive> [prune]
+                             Dump accessibility UI hierarchy. all or interactive is
+                             required (no default); prune applies to all (default true)
   tap <x> <y>                Tap screen coordinates
   swipe <x1> <y1> <x2> <y2> [duration_ms]
                              Swipe from (x1,y1) to (x2,y2)
@@ -85,8 +87,10 @@ case "$CMD" in
         echo ""
         ;;
     ui)
-        PRUNE="${1:-true}"
-        curl -s "${BASE_URL}/ui?prune=${PRUNE}"
+        # No default for the filter: pass it through so the server's error names the choices.
+        FILTER="${1:-}"
+        PRUNE="${2:-true}"
+        curl -s "${BASE_URL}/ui?filter=${FILTER}&prune=${PRUNE}"
         echo ""
         ;;
     tap)
