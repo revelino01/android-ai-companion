@@ -50,7 +50,7 @@ Commands:
                              Swipe from (x1,y1) to (x2,y2)
   scroll <up|down|left|right>
                              Scroll screen direction
-  press <back|home|recents|power|notifications|quick_settings>
+  press <back|home|recents|power|notifications|quick_settings|enter>
                              Trigger a system navigation/hardware key
   type <text> [viewId]       Type text into focused field (or specific viewId)
   launch <package_or_uri>    Launch an app package or deep-link URI
@@ -58,6 +58,7 @@ Commands:
   screenshot [output.jpg]    Capture device screenshot
   parse [lines]              Detect on-screen elements from pixels (lines: compact output)
   parse-tap <parseId> <id>   Tap an element by id from the latest parse
+  batch '<json steps>'       Run up to 8 fixed steps in one call
   notifications              List recent active notifications
   clipboard [text]           Get or set clipboard contents
   sms [limit]                Read recent SMS messages (default 25)
@@ -121,7 +122,7 @@ case "$CMD" in
         ;;
     press)
         if [ -z "$1" ]; then
-            echo "Usage: companion.sh press <back|home|recents|power|notifications|quick_settings>"
+            echo "Usage: companion.sh press <back|home|recents|power|notifications|quick_settings|enter>"
             exit 1
         fi
         curl -s -X POST "${BASE_URL}/press" \
@@ -173,6 +174,20 @@ case "$CMD" in
             curl -s -m 120 "${BASE_URL}/parse"
             echo ""
         fi
+        ;;
+    batch)
+        if [ -z "${1:-}" ]; then
+            echo "Usage: companion.sh batch '[{\"type\":\"hi\"},{\"press\":\"enter\"}]'"
+            exit 1
+        fi
+        case "$1" in
+            \[*) body="{\"steps\":$1}" ;;
+            *) body="$1" ;;
+        esac
+        printf '%s' "$body" | curl -s --max-time 120 -X POST "${BASE_URL}/batch" \
+            -H "Content-Type: application/json" \
+            --data-binary @-
+        echo ""
         ;;
     parse-tap)
         if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then

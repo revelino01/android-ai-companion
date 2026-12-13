@@ -44,12 +44,13 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `swipe` | `<x1> <y1> <x2> <y2> [--duration 300]` | Drag from `(x1, y1)` to `(x2, y2)` |
 | `scroll` | `<up\|down\|left\|right> [--id <viewId>]` | Scroll screen or target container |
 | `type` | `<text> [--id <viewId>]` | Enter text into currently focused input or target `viewId` |
-| `press` | `<back\|home\|recents\|power\|notifications\|quick_settings>` | Trigger system navigation or hardware action |
+| `press` | `<back\|home\|recents\|power\|notifications\|quick_settings\|enter>` | Trigger system navigation or hardware action |
 | `launch` | `<package_or_uri> [--package pkg] [--uri uri] [--action act]` | Launch an app by package name or open a deep-link URI |
 | `packages` | `[query] [--query <q>] [--limit 100]` | List or search installed app package names |
 | `screenshot` | `[output.jpg] [--format jpeg\|png\|webp] [--quality 80]` | Capture screen pixels to a file |
 | `parse` | `[--find <text>] [--click] [--lines]` | Detect text and icons from screen pixels, for screens the UI tree cannot describe. `--lines` prints one compact line per element. `-parse` APK only |
 | `parse-tap` | `<parseId> <id>` | Tap an element by its id from the latest parse. `-parse` APK only |
+| `batch` | `'<json steps>' [--no-parse]` | Run up to 8 fixed steps in one call (see Flow 7) |
 | `notifications` | `[--dismiss <key>] [--dismiss-all]` | Read active notifications or dismiss them |
 | `clipboard` | `[text]` | Get clipboard contents or set clipboard text |
 | `sms` | `[--limit 25] [--send-to <phone> --message <text>]` | Read recent SMS messages or send an SMS |
@@ -145,6 +146,17 @@ companion sms --limit 5
 
 ---
 
+### Flow 7: Fixed Sequences in One Call (`batch`)
+Use `batch` only when you already know every step and none depends on what the screen shows next, for example typing then pressing Enter, or pressing back twice:
+```bash
+companion batch '[{"type":"hello"},{"press":"enter"}]'
+companion batch '[{"press":"back"},{"wait":300},{"press":"back"}]'
+```
+- Steps: `{"tap":{"x":540,"y":1200}}`, `{"tap":{"parseId":"p41","id":7}}`, `{"type":"text"}`, `{"press":"back"}`, `{"wait":500}`, `{"parse":true}`. At most 8.
+- Steps run in order, each gesture finishing before the next. The batch stops at the first failed step, returns each step's result and ends with a fresh parse (`-parse` APK; skip it with `--no-parse`).
+- Element ids are allowed only before the first tap or key press. After that, an id needs a `{"parse":true}` step before it (and no `parseId`), or the batch is refused before anything runs.
+- If you can't be sure what the screen will show after a step, don't batch it. Parse, decide, and use `parse-tap` one step at a time. Weaker models should always work that way and keep `batch` for the fixed sequences above.
+
 ## 5. Key Navigation Reference
 
 Use `companion press <key>` for hardware and system navigation:
@@ -154,6 +166,7 @@ Use `companion press <key>` for hardware and system navigation:
 - `notifications`: Pull down the notification drawer
 - `quick_settings`: Pull down system quick settings tiles
 - `power`: Screen lock / wake
+- `enter`: The keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+
 
 ---
 

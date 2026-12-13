@@ -18,7 +18,8 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/swipe` | POST | Swipe gesture (`x1, y1, x2, y2, duration`) |
 | `/longpress` | POST | Long press at `x,y` coordinates |
 | `/scroll` | POST | Scroll up/down by `viewId` or directional swipe |
-| `/press` | POST | Global key (`back`, `home`, `recents`, `notifications`, `quick_settings`, `power`) |
+| `/press` | POST | Global key (`back`, `home`, `recents`, `notifications`, `quick_settings`, `power`, `enter`) |
+| `/batch` | POST | Up to 8 fixed steps (tap, type, press, wait, parse) in one call, ending with a fresh parse |
 | `/type` | POST | Set text on field by `viewId`, or type into currently focused input |
 | `/intent` | POST | Launch app by package name or action intent |
 | `/notifications` | GET | Get recent active notifications |

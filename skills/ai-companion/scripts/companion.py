@@ -140,7 +140,7 @@ def main():
 
     # press
     press_parser = subparsers.add_parser("press", help="Press a navigation or hardware key")
-    press_parser.add_argument("key", choices=["back", "home", "recents", "power", "notifications", "quick_settings"])
+    press_parser.add_argument("key", choices=["back", "home", "recents", "power", "notifications", "quick_settings", "enter"])
 
     # launch
     launch_parser = subparsers.add_parser("launch", help="Launch an app package or deep-link URI")
@@ -171,6 +171,11 @@ def main():
     parse_tap_parser = subparsers.add_parser("parse-tap", help="Tap an element by id from the latest parse")
     parse_tap_parser.add_argument("parse_id", help="parseId from the latest parse, e.g. p41")
     parse_tap_parser.add_argument("id", type=int, help="Element id from that parse")
+
+    # batch
+    batch_parser = subparsers.add_parser("batch", help="Run a short fixed sequence of steps in one call (max 8)")
+    batch_parser.add_argument("steps", help='JSON list of steps, e.g. \'[{"type":"hi"},{"press":"enter"}]\'')
+    batch_parser.add_argument("--no-parse", action="store_true", help="Skip the parse at the end")
 
     # notifications
     notif_parser = subparsers.add_parser("notifications", help="Read or manage notifications")
@@ -356,6 +361,21 @@ def main():
 
     elif args.command == "parse-tap":
         res = make_request(base_url, "/parse/tap", method="POST", data={"parseId": args.parse_id, "id": args.id})
+        print(json.dumps(res, indent=2))
+        if not res.get("success"):
+            sys.exit(1)
+
+    elif args.command == "batch":
+        try:
+            steps = json.loads(args.steps)
+        except json.JSONDecodeError as e:
+            print(json.dumps({"success": False, "error": f"steps is not valid JSON: {e}"}, indent=2))
+            sys.exit(1)
+        body = steps if isinstance(steps, dict) else {"steps": steps}
+        if args.no_parse:
+            body["parse"] = False
+        # Parse steps and waits add up, so allow a long timeout.
+        res = make_request(base_url, "/batch", method="POST", data=body, timeout=120)
         print(json.dumps(res, indent=2))
         if not res.get("success"):
             sys.exit(1)

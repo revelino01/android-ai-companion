@@ -481,6 +481,14 @@ class ClawAccessibilityService : AccessibilityService() {
         } else performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
     }
 
+    /** Presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+. */
+    fun pressEnter(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        val root = rootInActiveWindow ?: return false
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
     fun pressPowerDialog(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)

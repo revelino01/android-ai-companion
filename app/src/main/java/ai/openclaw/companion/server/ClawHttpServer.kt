@@ -103,6 +103,9 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 uri == "/parse" && method == Method.GET -> parseScreen(params)
                 uri == "/parse/tap" && method == Method.POST -> parseTap(session)
 
+                // ─── Batch (short fixed sequences) ──────────
+                uri == "/batch" && method == Method.POST -> runBatch(session)
+
                 // ─── Notifications ──────────────────────────
                 uri == "/notifications" && method == Method.GET -> getNotifications()
                 uri == "/notifications/dismiss" && method == Method.POST -> dismissNotification(session)
@@ -284,17 +287,22 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val req = parseBody(session, PressRequest::class.java) ?: return errorResponse(400, "Invalid request")
         val key = req.key ?: return errorResponse(400, "Missing key")
-        val success = when (key.lowercase()) {
+        val success = pressByName(service, key) ?: return errorResponse(400, "Unknown key: $key")
+        return json(ApiResponse(success))
+    }
+
+    /** Shared by /press and /batch. Returns null for an unknown key name. */
+    private fun pressByName(service: ClawAccessibilityService, key: String): Boolean? =
+        when (key.lowercase()) {
             "back" -> service.pressBack()
             "home" -> service.pressHome()
             "recents", "overview" -> service.pressRecents()
             "notifications" -> service.pressNotifications()
             "quick_settings", "settings" -> service.pressQuickSettings()
             "power" -> service.pressPowerDialog()
-            else -> return errorResponse(400, "Unknown key: $key")
+            "enter" -> service.pressEnter()
+            else -> null
         }
-        return json(ApiResponse(success))
-    }
 
     // ─── Text Input ────────────────────────────────────────────
 
@@ -450,10 +458,38 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         if (format != "json" && format != "lines") {
             return errorResponse(400, "Unknown format: $format (use json or lines)")
         }
+        val snapshot = when (val r = runParse()) {
+            is ParseRun.Ok -> r.snapshot
+            is ParseRun.Err -> return errorResponse(r.code, r.message)
+        }
+
+        if (format == "lines") {
+            return newFixedLengthResponse(
+                Response.Status.OK,
+                "text/plain; charset=utf-8",
+                ParseStore.formatLines(snapshot)
+            ).apply {
+                addHeader("Access-Control-Allow-Origin", "*")
+            }
+        }
+
+        return json(ApiResponse(true, parseJson(snapshot)))
+    }
+
+    private sealed class ParseRun {
+        class Ok(val snapshot: ParseStore.Snapshot) : ParseRun()
+        class Err(val code: Int, val message: String) : ParseRun()
+    }
+
+    /** Parses the screen and keeps the result as the latest parse. Shared by /parse and /batch. */
+    private fun runParse(): ParseRun {
+        if (!ScreenParser.AVAILABLE) {
+            return ParseRun.Err(501, "This build has no screen parser. Install the -parse APK.")
+        }
         // No explicit size: resizing would disturb frame-stream clients sharing the VirtualDisplay.
         val bitmap = (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
             ?: ClawAccessibilityService.instance?.takeScreenshot()
-            ?: return errorResponse(503, "No screen capture available. Grant screen capture or enable the Accessibility Service.")
+            ?: return ParseRun.Err(503, "No screen capture available. Grant screen capture or enable the Accessibility Service.")
 
         val startedMs = System.currentTimeMillis()
         val dims = ScreenCaptureManager.getScreenMetrics(context)
@@ -472,40 +508,30 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 )
             }
         } catch (e: OutOfMemoryError) {
-            return errorResponse(500, "Not enough memory to parse the screen")
+            return ParseRun.Err(500, "Not enough memory to parse the screen")
         } finally {
             bitmap.recycle()
         }
 
         // Kept on the phone so POST /parse/tap can tap an element by id.
-        val snapshot = parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items)
-
-        if (format == "lines") {
-            return newFixedLengthResponse(
-                Response.Status.OK,
-                "text/plain; charset=utf-8",
-                ParseStore.formatLines(snapshot)
-            ).apply {
-                addHeader("Access-Control-Allow-Origin", "*")
-            }
-        }
-
-        return json(ApiResponse(true, mapOf(
-            "parseId" to snapshot.parseId,
-            "width" to snapshot.width,
-            "height" to snapshot.height,
-            "elapsedMs" to snapshot.elapsedMs,
-            "elements" to snapshot.items.map { item ->
-                mapOf(
-                    "id" to item.id,
-                    "type" to item.type,
-                    "text" to item.text,
-                    "bounds" to "${item.left},${item.top},${item.right},${item.bottom}",
-                    "center" to listOf(item.centerX, item.centerY)
-                )
-            }
-        )))
+        return ParseRun.Ok(parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items))
     }
+
+    private fun parseJson(snapshot: ParseStore.Snapshot): Map<String, Any?> = mapOf(
+        "parseId" to snapshot.parseId,
+        "width" to snapshot.width,
+        "height" to snapshot.height,
+        "elapsedMs" to snapshot.elapsedMs,
+        "elements" to snapshot.items.map { item ->
+            mapOf(
+                "id" to item.id,
+                "type" to item.type,
+                "text" to item.text,
+                "bounds" to "${item.left},${item.top},${item.right},${item.bottom}",
+                "center" to listOf(item.centerX, item.centerY)
+            )
+        }
+    )
 
     private fun parseTap(session: IHTTPSession): Response {
         if (!ScreenParser.AVAILABLE) {
@@ -542,6 +568,51 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 )))
             }
         }
+    }
+
+    // ─── Batch ────────────────────────────────────────────────
+
+    private fun runBatch(session: IHTTPSession): Response {
+        val service = ClawAccessibilityService.instance
+            ?: return errorResponse(503, "Accessibility service not enabled")
+
+        val body = try {
+            readBodyString(session)?.let { gson.fromJson(it, Map::class.java) }
+        } catch (_: Exception) {
+            null
+        }
+
+        val runner = BatchRunner(object : BatchRunner.Device {
+            override val parseAvailable: Boolean get() = ScreenParser.AVAILABLE
+            override fun tap(x: Int, y: Int): Boolean = service.tap(x, y)
+            override fun press(key: String): Boolean? = pressByName(service, key)
+            override fun type(text: String): Boolean = service.typeIntoFocusedNode(text)
+            override fun sleep(ms: Long) = Thread.sleep(ms)
+            override fun parse(): BatchRunner.ParseOutcome = when (val r = runParse()) {
+                is ParseRun.Ok -> BatchRunner.ParseOutcome.Ok(r.snapshot.parseId, parseJson(r.snapshot))
+                is ParseRun.Err -> BatchRunner.ParseOutcome.Failed(r.message)
+            }
+            override fun resolve(parseId: String, id: Int): BatchRunner.Resolved =
+                when (val found = parseStore.lookup(parseId, id)) {
+                    is ParseStore.Lookup.Found -> BatchRunner.Resolved.At(found.item.centerX, found.item.centerY)
+                    is ParseStore.Lookup.Stale -> BatchRunner.Resolved.Stale(
+                        if (found.latestParseId == null) "No parse on record, call GET /parse first"
+                        else "Screen changed, parse again ($parseId is not the latest parse)"
+                    )
+                    is ParseStore.Lookup.NoSuchElement -> BatchRunner.Resolved.Failed(
+                        if (found.count == 0) "$parseId found no elements"
+                        else "No element $id in $parseId (ids are 0 to ${found.count - 1})"
+                    )
+                }
+        })
+
+        val plan = try {
+            runner.plan(body)
+        } catch (e: BatchRunner.Invalid) {
+            return errorResponse(e.code, e.message ?: "Invalid batch")
+        }
+        val result = runner.run(plan)
+        return json(ApiResponse(result.success, result.data, result.error))
     }
 
     private fun releaseScreenshot(): Response {

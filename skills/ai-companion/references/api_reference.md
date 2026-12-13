@@ -149,7 +149,8 @@ Presses hardware or standard navigation actions.
   { "key": "back" }
   ```
 - **Allowed Keys**:
-  `"back"`, `"home"`, `"recents"`, `"notifications"`, `"quick_settings"`, `"power"`
+  `"back"`, `"home"`, `"recents"`, `"notifications"`, `"quick_settings"`, `"power"`, `"enter"`
+  - `enter` presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+; returns `success: false` when no field has focus.
 
 ### `POST /type`
 Enters text into an active input field or specific viewId.
@@ -235,6 +236,51 @@ Taps the center of one element from the latest parse, by its `id`, so the client
   - `400` when the body is missing `parseId` or `id`, or `id` is not in that parse.
   - `501` on the standard APK, `503` when the Accessibility Service is off.
 - The phone does not watch the screen between calls. After a tap that changes the screen, parse again before the next `/parse/tap`; the old ids may point at the wrong place even though the `parseId` is still the latest.
+
+### `POST /batch`
+Runs a short, fixed sequence of steps in one call. For sequences that need no look at the screen in between (type then Enter, back twice). When the next step depends on what the screen shows, use `/parse` and `/parse/tap` one step at a time instead.
+- **Request Body**:
+  ```json
+  {
+    "steps": [
+      { "tap": { "parseId": "p41", "id": 7 } },
+      { "type": "hi" },
+      { "press": "enter" },
+      { "wait": 500 },
+      { "parse": true }
+    ],
+    "parse": true
+  }
+  ```
+- **Steps** (one key each, at most 8):
+  - `{"tap":{"x":540,"y":1200}}`: tap device pixels.
+  - `{"tap":{"parseId":"p41","id":7}}`: tap an element of your latest parse. Allowed only before the batch's first tap or key press.
+  - `{"tap":{"id":7}}`: tap an element of the batch's latest `{"parse":true}` step. Allowed only when no tap or key press came after that parse step.
+  - `{"type":"hi"}`: type into the focused text field. Fails when no field has focus.
+  - `{"press":"back"}`: any `/press` key.
+  - `{"wait":500}`: pause, 0 to 5000 ms.
+  - `{"parse":true}`: parse the screen again (`-parse` APK). It becomes the latest parse, so earlier parseIds go stale.
+- `parse` (optional, default `true`): end with a fresh parse. Ignored on the standard APK.
+- Steps run in order, and each gesture finishes before the next starts. The phone waits 300 ms before a parse that follows a tap, key press or typing, unless a `wait` step came in between.
+- **Response**: HTTP 200 once the batch ran, even if a step failed.
+  ```json
+  {
+    "success": true,
+    "data": {
+      "completed": 3,
+      "total": 3,
+      "steps": [
+        { "step": 0, "op": "tap", "id": 7, "parseId": "p41", "x": 1148, "y": 238, "ok": true },
+        { "step": 1, "op": "type", "text": "hi", "ok": true },
+        { "step": 2, "op": "press", "key": "enter", "ok": true }
+      ],
+      "parse": { "parseId": "p42", "width": 1080, "height": 2400, "elapsedMs": 2100, "elements": [] }
+    }
+  }
+  ```
+  - The batch stops at the first failed step: `success` is `false`, `error` names the step, `data.failedStep` is its index and that step has `"ok": false` with an `error`. A stale `parseId` gives that step `"status": 409`; parse again.
+  - `data.parse` is the closing parse (same shape as `GET /parse`), or `null` with `data.parseError` if it failed.
+- **Errors** (nothing ran): `400` for a malformed batch, more than 8 steps, or an element id after a tap or key press without a parse step between; `501` for a `parse` step on the standard APK; `503` when the Accessibility Service is off.
 
 ---
 
