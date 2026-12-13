@@ -38,6 +38,9 @@ data class ScrollRequest(val viewId: String? = null, val direction: String? = "d
 
 data class ClickRequest(val viewId: String? = null, val text: String? = null, val x: Int? = null, val y: Int? = null)
 
+/** POST /ui/set: fill an editable node from the latest GET /ui read by its id. */
+data class SetValueRequest(val treeId: String? = null, val id: Int? = null, val text: String? = null)
+
 data class FindRequest(val viewId: String? = null, val text: String? = null)
 
 data class IntentRequest(

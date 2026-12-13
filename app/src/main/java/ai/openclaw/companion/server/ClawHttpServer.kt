@@ -21,6 +21,8 @@ import ai.openclaw.companion.service.ClawAccessibilityService
 import ai.openclaw.companion.service.ClawForegroundService
 import ai.openclaw.companion.service.ClawNotificationListener
 import ai.openclaw.companion.service.ScreenCaptureManager
+import ai.openclaw.companion.uitree.UiTreeStore
+import ai.openclaw.companion.uitree.validateSetValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import fi.iki.elonen.NanoHTTPD
@@ -42,6 +44,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
     private val mainHandler = Handler(Looper.getMainLooper())
     private val startedAtMs = System.currentTimeMillis()
     private val parseStore = ParseStore()
+    private val uiTreeStore = UiTreeStore<AccessibilityNodeInfo>()
 
     override fun serve(session: IHTTPSession): Response {
         // Handle CORS preflight
@@ -78,6 +81,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 uri == "/ui" && method == Method.GET -> getUiTree(params)
                 uri == "/ui/find" && method == Method.POST -> findNode(session)
                 uri == "/ui/click" && method == Method.POST -> clickNode(session)
+                uri == "/ui/set" && method == Method.POST -> setNodeValue(session)
 
                 // ─── Gestures ──────────────────────────────
                 uri == "/tap" && method == Method.POST -> tap(session)
@@ -159,16 +163,61 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             ?: return errorResponse(503, "Accessibility service not enabled")
 
         val maxDepth = params["depth"]?.toIntOrNull() ?: 50
+        // Every node read gets an "id" (its index here), kept with the treeId for POST /ui/set.
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
         val treeMap = when (mode) {
             UiTreeFilter.Mode.ALL -> {
                 val prune = params["prune"]?.toBooleanStrictOrNull() ?: false
-                service.dumpUiMap(maxDepth, prune)
+                service.dumpUiMap(maxDepth, prune, nodes)
             }
             // prune does not apply: non-interactive nodes are dropped anyway, and their
             // text is still needed to label clickable containers.
-            UiTreeFilter.Mode.INTERACTIVE -> UiTreeFilter.interactiveOnly(service.dumpUiMap(maxDepth, false))
+            UiTreeFilter.Mode.INTERACTIVE -> UiTreeFilter.interactiveOnly(service.dumpUiMap(maxDepth, false, nodes))
         }
-        return json(ApiResponse(true, treeMap))
+        val treeId = uiTreeStore.store(nodes)
+        val data = linkedMapOf<String, Any?>("treeId" to treeId)
+        data.putAll(treeMap)
+        return json(ApiResponse(true, data))
+    }
+
+    /** POST /ui/set {"treeId":"u3","id":12,"text":"hello"}: fill a field by its node, no tap or keyboard. */
+    private fun setNodeValue(session: IHTTPSession): Response {
+        val req = parseBody(session, SetValueRequest::class.java) ?: return errorResponse(400, "Invalid request")
+        validateSetValue(req.treeId, req.id, req.text)?.let { return errorResponse(400, it) }
+        val treeId = req.treeId!!
+        val id = req.id!!
+        val text = req.text!!
+        val service = ClawAccessibilityService.instance
+            ?: return errorResponse(503, "Accessibility service not enabled")
+
+        val node = when (val found = uiTreeStore.lookup(treeId, id)) {
+            is UiTreeStore.Lookup.Found -> found.node
+            is UiTreeStore.Lookup.Stale -> return errorResponse(
+                409,
+                if (found.latestTreeId == null) "No UI tree read yet. Call GET /ui first."
+                else "UI tree $treeId is not the latest (${found.latestTreeId}). Read the tree again."
+            )
+            is UiTreeStore.Lookup.NoSuchNode -> return errorResponse(
+                400,
+                if (found.count == 0) "$treeId has no nodes. Read the tree again."
+                else "No node $id in $treeId (ids 0..${found.count - 1})."
+            )
+        }
+
+        return when (val result = service.setNodeText(node, text)) {
+            is ClawAccessibilityService.SetNodeTextResult.Done -> json(ApiResponse(true, linkedMapOf<String, Any?>(
+                "treeId" to treeId,
+                "id" to id,
+                "text" to result.text,
+                "password" to result.password
+            )))
+            ClawAccessibilityService.SetNodeTextResult.Gone ->
+                errorResponse(409, "Node $id is no longer on screen. Read the tree again.")
+            is ClawAccessibilityService.SetNodeTextResult.NotEditable ->
+                errorResponse(400, "Node $id (${result.className}) is not editable.")
+            ClawAccessibilityService.SetNodeTextResult.Failed ->
+                errorResponse(500, "The app refused to set text on node $id. Tap the field and use /type instead.")
+        }
     }
 
     private fun findNode(session: IHTTPSession): Response {

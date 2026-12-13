@@ -47,6 +47,8 @@ Commands:
   ui <all|interactive> [prune]
                              Dump accessibility UI hierarchy. all or interactive is
                              required (no default); prune applies to all (default true)
+  ui-set <treeId> <id> <text>
+                             Fill an editable node from the latest ui read (no tap, no keyboard)
   tap <x> <y>                Tap screen coordinates
   swipe <x1> <y1> <x2> <y2> [duration_ms]
                              Swipe from (x1,y1) to (x2,y2)
@@ -91,6 +93,20 @@ case "$CMD" in
         FILTER="${1:-}"
         PRUNE="${2:-true}"
         curl -s "${BASE_URL}/ui?filter=${FILTER}&prune=${PRUNE}"
+        echo ""
+        ;;
+    ui-set)
+        if [ -z "${1:-}" ] || [ -z "${2:-}" ] || [ "$#" -lt 3 ]; then
+            echo "Usage: companion.sh ui-set <treeId> <id> <text>"
+            exit 1
+        fi
+        case "$2" in
+            ''|*[!0-9]*) echo "id must be a number"; exit 1 ;;
+        esac
+        PAYLOAD=$(printf '{"treeId":%s,"id":%s,"text":%s}' "$(json_escape "$1")" "$2" "$(json_escape "$3")")
+        curl -s -X POST "${BASE_URL}/ui/set" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD"
         echo ""
         ;;
     tap)

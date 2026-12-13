@@ -14,6 +14,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/ui` | GET | Accessibility tree as JSON. `filter=all` (full tree) or `filter=interactive` (actionable nodes only) is required (`?filter=all&depth=50&prune=true`) |
 | `/ui/find` | POST | Find nodes by `viewId` or `text` |
 | `/ui/click` | POST | Click by `viewId` or `x,y` coordinates |
+| `/ui/set` | POST | Set an editable node's text by `treeId` and node `id` from the latest `/ui` read (no tap, no keyboard) |
 | `/tap` | POST | Tap at `x,y` coordinates |
 | `/swipe` | POST | Swipe gesture (`x1, y1, x2, y2, duration`) |
 | `/longpress` | POST | Long press at `x,y` coordinates |
@@ -127,6 +128,9 @@ curl -s http://localhost:18790/ | jq
 # Get UI tree: filter is required (all or interactive), there is no default
 curl -s "http://localhost:18790/ui?filter=all&prune=true" | jq
 curl -s "http://localhost:18790/ui?filter=interactive" | jq
+
+# Fill field 12 from tree read u8 (409 if a newer read replaced it)
+curl -s -X POST http://localhost:18790/ui/set -H 'Content-Type: application/json' -d '{"treeId":"u8","id":12,"text":"hello"}'
 
 # Tap coordinates
 curl -s -X POST http://localhost:18790/tap -H 'Content-Type: application/json' -d '{"x":540,"y":1200}'

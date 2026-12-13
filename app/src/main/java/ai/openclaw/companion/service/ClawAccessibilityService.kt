@@ -105,11 +105,18 @@ class ClawAccessibilityService : AccessibilityService() {
     /**
      * Single-pass direct map serialization: bypasses intermediate TreeNode object allocation
      * and redundant trimTree passes, cutting GC pauses and memory allocations dramatically.
+     *
+     * When [nodes] is given, every node read is added to it and its index is written as the
+     * node's "id", so POST /ui/set can find the node again by that id.
      */
-    fun dumpUiMap(maxDepth: Int = 50, pruneEmpty: Boolean = false): Map<String, Any?> {
+    fun dumpUiMap(
+        maxDepth: Int = 50,
+        pruneEmpty: Boolean = false,
+        nodes: MutableList<AccessibilityNodeInfo>? = null
+    ): Map<String, Any?> {
         val root = rootInActiveWindow ?: return mapOf("className" to "empty", "text" to "No active window")
         val rect = Rect()
-        return buildNodeMap(root, 0, maxDepth, pruneEmpty, rect)
+        return buildNodeMap(root, 0, maxDepth, pruneEmpty, rect, nodes)
     }
 
     private fun buildNodeMap(
@@ -117,8 +124,10 @@ class ClawAccessibilityService : AccessibilityService() {
         depth: Int,
         maxDepth: Int,
         pruneEmpty: Boolean,
-        rect: Rect
+        rect: Rect,
+        nodes: MutableList<AccessibilityNodeInfo>?
     ): Map<String, Any?> {
+        val id = nodes?.let { it.add(node); it.size - 1 }
         val className = node.className?.toString()?.takeLastWhile { it != '.' } ?: ""
         val text = node.text?.toString()?.take(200) ?: ""
         val contentDesc = node.contentDescription?.toString()?.take(200) ?: ""
@@ -132,7 +141,7 @@ class ClawAccessibilityService : AccessibilityService() {
             val childCount = node.childCount
             for (i in 0 until childCount) {
                 val child = node.getChild(i) ?: continue
-                val childMap = buildNodeMap(child, depth + 1, maxDepth, pruneEmpty, rect)
+                val childMap = buildNodeMap(child, depth + 1, maxDepth, pruneEmpty, rect, nodes)
                 if (pruneEmpty && childMap.isEmpty()) {
                     continue
                 }
@@ -148,7 +157,9 @@ class ClawAccessibilityService : AccessibilityService() {
             return emptyMap()
         }
 
-        val result = mutableMapOf<String, Any?>(
+        val result = mutableMapOf<String, Any?>()
+        if (id != null) result["id"] = id
+        result.putAll(mapOf(
             "className" to className,
             "text" to text,
             "contentDescription" to contentDesc,
@@ -157,7 +168,7 @@ class ClawAccessibilityService : AccessibilityService() {
             "clickable" to isClickable,
             "scrollable" to isScrollable,
             "enabled" to node.isEnabled
-        )
+        ))
 
         if (node.isCheckable) result["checked"] = node.isChecked
         if (node.isSelected) result["selected"] = true
@@ -173,6 +184,41 @@ class ClawAccessibilityService : AccessibilityService() {
         }
 
         return result
+    }
+
+    /** Editable fields, plus custom views that say they accept ACTION_SET_TEXT. */
+    private fun canSetText(node: AccessibilityNodeInfo): Boolean =
+        node.isEditable || node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+
+    sealed interface SetNodeTextResult {
+        /** [text] is the field's text read back after the change; null for password fields. */
+        data class Done(val text: String?, val password: Boolean) : SetNodeTextResult
+        object Gone : SetNodeTextResult
+        data class NotEditable(val className: String) : SetNodeTextResult
+        object Failed : SetNodeTextResult
+    }
+
+    /**
+     * Sets a node's text with ACTION_SET_TEXT: no tap, no keyboard. The node comes from the
+     * latest GET /ui read; it is refreshed first so a node that has left the screen is reported.
+     */
+    fun setNodeText(node: AccessibilityNodeInfo, text: String): SetNodeTextResult {
+        val alive = try { node.refresh() } catch (_: Exception) { false }
+        if (!alive) return SetNodeTextResult.Gone
+        if (!canSetText(node)) {
+            return SetNodeTextResult.NotEditable(node.className?.toString()?.takeLastWhile { it != '.' } ?: "")
+        }
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        val ok = try {
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) return SetNodeTextResult.Failed
+        try { node.refresh() } catch (_: Exception) {}
+        val password = node.isPassword
+        return SetNodeTextResult.Done(if (password) null else node.text?.toString(), password)
     }
 
     fun dumpUiTree(): TreeNode {

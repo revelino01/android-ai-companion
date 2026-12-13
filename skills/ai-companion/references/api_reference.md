@@ -64,9 +64,11 @@ Dumps the current screen accessibility hierarchy tree.
   - `depth` (int, default `50`): Maximum traversal depth.
   - `prune` (bool, default `false`): With `filter=all`, if `true`, strips empty structural container nodes without text/actions to drastically reduce payload size. Ignored with `filter=interactive`.
 - **Error** (no or bad `filter`): `400` `{"success": false, "error": "Missing or invalid \"filter\". Choose one: filter=all (...) or filter=interactive (...)."}`
+- **Response**: `data` is the root node, with `treeId` added to it (`u1`, `u2`, ...). `treeId` names this read; every node has an `id`, its number in this read. Use both with `POST /ui/set`. Only the latest read is kept, so ids from an older `treeId` are refused.
 - **Node Structure**:
   ```json
   {
+    "id": 12,
     "className": "TextView",
     "text": "Send",
     "contentDescription": "",
@@ -82,6 +84,19 @@ Dumps the current screen accessibility hierarchy tree.
 - **Bounds Format**: `"left,top,right,bottom"`.
   - Center X: `(left + right) / 2`
   - Center Y: `(top + bottom) / 2`
+
+### `POST /ui/set`
+Sets an editable node's text directly with the accessibility `ACTION_SET_TEXT` action: no tap, no keyboard. Replaces the whole text; `""` clears it. Does not press Send or Enter.
+- **Request Body**:
+  ```json
+  { "treeId": "u8", "id": 12, "text": "hello" }
+  ```
+- **Response**: `{"success": true, "data": {"treeId": "u8", "id": 12, "text": "hello", "password": false}}`. `text` is read back from the field after the change (`null` for password fields).
+- **Errors**:
+  - `400`: missing `treeId`, `id` or `text`; no node with that id in the tree; or the node is not editable (fields show `"editable": true`; custom views that accept set-text also work).
+  - `409`: `treeId` is not the latest read (or no read yet), or the node has left the screen. Call `GET /ui` again.
+  - `500`: the app refused the text. Tap the field and use `/type` instead.
+  - `503`: Accessibility Service off.
 
 ### `POST /ui/find`
 Search for visible nodes by identifier or text.

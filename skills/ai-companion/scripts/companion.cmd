@@ -42,6 +42,10 @@ if /i "%CMD%"=="ui" (
     echo.
     exit /b 0
 )
+if /i "%CMD%"=="ui-set" (
+    echo ui-set needs Python 3 ^(companion.py^). Without it, POST /ui/set with curl.
+    exit /b 1
+)
 if /i "%CMD%"=="tap" (
     if "%~3"=="" (
         echo Usage: companion tap ^<x^> ^<y^>
@@ -171,5 +175,5 @@ exit /b 0
 echo AI Companion CLI (Windows CMD)
 echo.
 echo Usage: companion ^<command^> [args...]
-echo Commands: health, device, ui ^<all^|interactive^> [prune], tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse [lines], parse-tap ^<parseId^> ^<id^>, notifications, clipboard [text], stop
+echo Commands: health, device, ui ^<all^|interactive^> [prune], ui-set ^<treeId^> ^<id^> ^<text^>, tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse [lines], parse-tap ^<parseId^> ^<id^>, notifications, clipboard [text], stop
 exit /b 1

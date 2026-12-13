@@ -39,6 +39,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `health` | — | Check server health, accessibility, and notification listener status |
 | `device` | — | Get screen resolution (`widthPixels`, `heightPixels`), model, and Android SDK |
 | `ui` | `<all\|interactive> [--find <query>] [--click] [--depth N] [--no-prune]` | Dump UI tree, search nodes by text/description/viewId/label, and optionally click the first match. `all` or `interactive` is required on every call (see section 3) |
+| `ui-set` | `<treeId> <id> <text>` | Fill an editable node from the latest `ui` read by its id. No tap, no keyboard |
 | `tap` | `<x> <y>` | Tap exact screen coordinates |
 | `longpress` | `<x> <y> [--duration 800]` | Long press at coordinates |
 | `swipe` | `<x1> <y1> <x2> <y2> [--duration 300]` | Drag from `(x1, y1)` to `(x2, y2)` |
@@ -103,6 +104,16 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
    Node bounds format is `"left,top,right,bottom"`; `companion ui <all|interactive> --find` automatically computes `"center": [cx, cy]`.
 
 ### Flow 3: Form Input & Typing
+**Fastest: set the field by its node id (no tap, no keyboard).**
+```bash
+companion ui interactive            # note the treeId (e.g. u7) and the field's id; fields show "editable": true
+companion ui-set u7 4 "My Message"  # sets the text directly
+```
+- `ui-set` only works with the latest `ui` read. After any other `ui` call, or when it answers that the tree is not the latest or the node is no longer on screen, run `companion ui` again and use the new ids.
+- `ui-set` replaces the whole text; `""` clears the field. It does not press Send or Enter.
+- If the app refuses (error 500), fall back to tapping and typing below.
+
+**Tap and type:**
 1. Tap the text field first (or target its `viewId` directly):
    ```bash
    companion type "My Message" --id com.whatsapp:id/entry

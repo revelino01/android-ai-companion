@@ -74,6 +74,7 @@ def search_nodes(node, query, query_type="any"):
     if matched:
         b_info = parse_bounds(node.get("bounds", ""))
         results.append({
+            "id": node.get("id"),  # use with the read's treeId for 'companion ui-set'
             "text": text,
             "contentDescription": desc,
             "label": label,
@@ -108,6 +109,12 @@ def main():
     ui_parser.add_argument("--click", action="store_true", help="Click the first found match")
     ui_parser.add_argument("--depth", type=int, default=50, help="Max tree depth (default: 50)")
     ui_parser.add_argument("--no-prune", action="store_true", help="With 'all': do not prune empty container nodes")
+
+    # ui-set
+    ui_set_parser = subparsers.add_parser("ui-set", help="Fill an editable node by its id from the latest 'ui' read (no tap, no keyboard)")
+    ui_set_parser.add_argument("tree_id", metavar="treeId", help="treeId from the latest 'companion ui' output, e.g. u12")
+    ui_set_parser.add_argument("node_id", metavar="id", type=int, help="Node id from that output")
+    ui_set_parser.add_argument("text", help="Text to put in the field (\"\" clears it)")
 
     # tap
     tap_parser = subparsers.add_parser("tap", help="Tap screen coordinates")
@@ -232,6 +239,8 @@ def main():
         tree = res.get("data", {})
         if args.find:
             matches = search_nodes(tree, args.find)
+            for m in matches:
+                m["treeId"] = tree.get("treeId")
             if not matches:
                 print(json.dumps({"success": False, "found": 0, "message": f"No matches found for '{args.find}'"}, indent=2))
                 sys.exit(1)
@@ -249,6 +258,14 @@ def main():
                     print(f"Clicked viewId {target['viewId']}: {click_res.get('success')}")
         else:
             print(json.dumps(tree, indent=2))
+
+    elif args.command == "ui-set":
+        res = make_request(base_url, "/ui/set", method="POST", data={
+            "treeId": args.tree_id, "id": args.node_id, "text": args.text
+        })
+        print(json.dumps(res, indent=2))
+        if not res.get("success"):
+            sys.exit(1)
 
     elif args.command == "tap":
         res = make_request(base_url, "/tap", method="POST", data={"x": args.x, "y": args.y})
