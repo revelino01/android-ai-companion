@@ -83,3 +83,6 @@ data class SettingsListResponse(
     val count: Int,
     val settings: List<Map<String, Any?>>
 )
+
+/** POST /parse/tap: tap element [id] from the parse named [parseId] (the latest one). */
+data class ParseTapRequest(val parseId: String? = null, val id: Int? = null)

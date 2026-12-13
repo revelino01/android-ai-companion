@@ -198,6 +198,7 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
   {
     "success": true,
     "data": {
+      "parseId": "p41",
       "width": 1080,
       "height": 2400,
       "elapsedMs": 2100,
@@ -208,9 +209,32 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
     }
   }
   ```
+  - `parseId` names this parse. The phone keeps only the latest parse, so `POST /parse/tap` can tap an element by `id`.
   - `bounds` / `center` are device pixels, ready for `/tap`.
   - `type` is `text` (OCR line) or `icon` (detected control). `text` is the OCR content inside it, or empty.
-- **Errors**: `501` on the standard APK (only the `-parse` APK has this endpoint; `/health` reports `"parse": true|false`), `503` when no capture method is available.
+- **Query Parameters**:
+  - `format` (`json` | `lines`, default `json`): `lines` returns compact `text/plain`, one element per line. The first line is the parseId, screen size and parse time:
+    ```
+    p41 1080x2400 2100ms
+    0 text "Fri, Dec 11" @232,259
+    1 icon "Gmail" @409,1566
+    7 icon "" @1148,238
+    ```
+    Each line is `id type "text" @centerX,centerY`. Quotes, backslashes and line breaks inside `text` are escaped with `\`.
+- **Errors**: `501` on the standard APK (only the `-parse` APK has this endpoint; `/health` reports `"parse": true|false`), `503` when no capture method is available, `400` for an unknown `format`.
+
+### `POST /parse/tap`
+Taps the center of one element from the latest parse, by its `id`, so the client never copies coordinates.
+- **Request Body**: `{"parseId": "p41", "id": 7}`
+- **Response**:
+  ```json
+  { "success": true, "data": { "parseId": "p41", "id": 7, "type": "icon", "text": "", "x": 1148, "y": 238 } }
+  ```
+- **Errors**:
+  - `409` when `parseId` is not the latest parse ("Screen changed, parse again"), or nothing has been parsed yet. Call `GET /parse` again and use the new ids.
+  - `400` when the body is missing `parseId` or `id`, or `id` is not in that parse.
+  - `501` on the standard APK, `503` when the Accessibility Service is off.
+- The phone does not watch the screen between calls. After a tap that changes the screen, parse again before the next `/parse/tap`; the old ids may point at the wrong place even though the `parseId` is still the latest.
 
 ---
 

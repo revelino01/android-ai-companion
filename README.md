@@ -32,7 +32,8 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/device` | GET | Device info (screen resolution, model, SDK level) |
 | `/packages` | GET | List installed packages (`?q=name&limit=100`) |
 | `/screenshot` | GET | Screenshot capture (`?format=jpeg|png|webp&quality=80`) |
-| `/parse` | GET | Detect text and icons from screen pixels (on-device OmniParser V2; `-parse` APK only) |
+| `/parse` | GET | Detect text and icons from screen pixels (on-device OmniParser V2; `-parse` APK only). `?format=lines` gives one compact line per element |
+| `/parse/tap` | POST | Tap an element from the latest parse by `parseId` and `id`; `409` if that parse is no longer the latest (`-parse` APK only) |
 | `/screenshot/grant` | GET | Request screen recording permission |
 | `/settings/system` | GET/POST/DELETE | System settings (read/write/delete) |
 | `/settings/secure` | GET/POST/DELETE | Secure settings — requires `WRITE_SECURE_SETTINGS` via ADB |
@@ -86,6 +87,7 @@ The installer automatically:
    companion tap 540 1200
    companion screenshot screen.jpg
    companion parse --find "Play" --click   # -parse APK only
+   companion parse --lines                 # then: companion parse-tap p41 7
    ```
 
 ## AI Agent Skill Guide
@@ -146,6 +148,10 @@ curl -s "http://localhost:18790/screenshot?format=png" --output screenshot.png
 
 # Detect text and icons from screen pixels (-parse APK only)
 curl -s --max-time 120 http://localhost:18790/parse | jq
+curl -s --max-time 120 "http://localhost:18790/parse?format=lines"   # 7 icon "" @1148,238
+
+# Tap element 7 from parse p41 (409 if a newer parse replaced it)
+curl -s -X POST http://localhost:18790/parse/tap -H 'Content-Type: application/json' -d '{"parseId":"p41","id":7}'
 
 # Launch an app
 curl -s -X POST http://localhost:18790/intent -H 'Content-Type: application/json' -d '{"package":"com.whatsapp"}'

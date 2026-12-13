@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.provider.Telephony
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.openclaw.companion.model.*
+import ai.openclaw.companion.parse.ParseStore
 import ai.openclaw.companion.parse.ScreenParser
 import ai.openclaw.companion.MainActivity
 import ai.openclaw.companion.service.ClawAccessibilityService
@@ -40,6 +41,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
     private val gson = Gson()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val startedAtMs = System.currentTimeMillis()
+    private val parseStore = ParseStore()
 
     override fun serve(session: IHTTPSession): Response {
         // Handle CORS preflight
@@ -98,7 +100,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 uri == "/screenshot/release" && method == Method.POST -> releaseScreenshot()
 
                 // ─── Screen Parsing (OmniParser V2) ─────────
-                uri == "/parse" && method == Method.GET -> parseScreen()
+                uri == "/parse" && method == Method.GET -> parseScreen(params)
+                uri == "/parse/tap" && method == Method.POST -> parseTap(session)
 
                 // ─── Notifications ──────────────────────────
                 uri == "/notifications" && method == Method.GET -> getNotifications()
@@ -439,9 +442,13 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
     }
 
-    private fun parseScreen(): Response {
+    private fun parseScreen(params: Map<String, String>): Response {
         if (!ScreenParser.AVAILABLE) {
             return errorResponse(501, "This build has no screen parser. Install the -parse APK.")
+        }
+        val format = params["format"]?.lowercase() ?: "json"
+        if (format != "json" && format != "lines") {
+            return errorResponse(400, "Unknown format: $format (use json or lines)")
         }
         // No explicit size: resizing would disturb frame-stream clients sharing the VirtualDisplay.
         val bitmap = (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
@@ -450,20 +457,18 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val startedMs = System.currentTimeMillis()
         val dims = ScreenCaptureManager.getScreenMetrics(context)
-        val elements = try {
+        val items = try {
             val scaleX = dims.width.toFloat() / bitmap.width
             val scaleY = dims.height.toFloat() / bitmap.height
             ScreenParser.parse(context, bitmap).mapIndexed { id, element ->
-                val left = (element.box.left * scaleX).toInt()
-                val top = (element.box.top * scaleY).toInt()
-                val right = (element.box.right * scaleX).toInt()
-                val bottom = (element.box.bottom * scaleY).toInt()
-                mapOf(
-                    "id" to id,
-                    "type" to element.type,
-                    "text" to (element.text ?: ""),
-                    "bounds" to "$left,$top,$right,$bottom",
-                    "center" to listOf((left + right) / 2, (top + bottom) / 2)
+                ParseStore.Item(
+                    id = id,
+                    type = element.type,
+                    text = element.text ?: "",
+                    left = (element.box.left * scaleX).toInt(),
+                    top = (element.box.top * scaleY).toInt(),
+                    right = (element.box.right * scaleX).toInt(),
+                    bottom = (element.box.bottom * scaleY).toInt()
                 )
             }
         } catch (e: OutOfMemoryError) {
@@ -472,12 +477,71 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             bitmap.recycle()
         }
 
+        // Kept on the phone so POST /parse/tap can tap an element by id.
+        val snapshot = parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items)
+
+        if (format == "lines") {
+            return newFixedLengthResponse(
+                Response.Status.OK,
+                "text/plain; charset=utf-8",
+                ParseStore.formatLines(snapshot)
+            ).apply {
+                addHeader("Access-Control-Allow-Origin", "*")
+            }
+        }
+
         return json(ApiResponse(true, mapOf(
-            "width" to dims.width,
-            "height" to dims.height,
-            "elapsedMs" to (System.currentTimeMillis() - startedMs),
-            "elements" to elements
+            "parseId" to snapshot.parseId,
+            "width" to snapshot.width,
+            "height" to snapshot.height,
+            "elapsedMs" to snapshot.elapsedMs,
+            "elements" to snapshot.items.map { item ->
+                mapOf(
+                    "id" to item.id,
+                    "type" to item.type,
+                    "text" to item.text,
+                    "bounds" to "${item.left},${item.top},${item.right},${item.bottom}",
+                    "center" to listOf(item.centerX, item.centerY)
+                )
+            }
         )))
+    }
+
+    private fun parseTap(session: IHTTPSession): Response {
+        if (!ScreenParser.AVAILABLE) {
+            return errorResponse(501, "This build has no screen parser. Install the -parse APK.")
+        }
+        val service = ClawAccessibilityService.instance
+            ?: return errorResponse(503, "Accessibility service not enabled")
+
+        val req = parseBody(session, ParseTapRequest::class.java) ?: return errorResponse(400, "Invalid request")
+        val parseId = req.parseId ?: return errorResponse(400, "Missing parseId")
+        val id = req.id ?: return errorResponse(400, "Missing id")
+
+        return when (val found = parseStore.lookup(parseId, id)) {
+            is ParseStore.Lookup.Stale -> errorResponse(
+                409,
+                if (found.latestParseId == null) "No parse on record, call GET /parse first"
+                else "Screen changed, parse again ($parseId is not the latest parse)"
+            )
+            is ParseStore.Lookup.NoSuchElement -> errorResponse(
+                400,
+                if (found.count == 0) "$parseId found no elements"
+                else "No element $id in $parseId (ids are 0 to ${found.count - 1})"
+            )
+            is ParseStore.Lookup.Found -> {
+                val item = found.item
+                val success = service.tap(item.centerX, item.centerY)
+                json(ApiResponse(success, mapOf(
+                    "parseId" to found.parseId,
+                    "id" to item.id,
+                    "type" to item.type,
+                    "text" to item.text,
+                    "x" to item.centerX,
+                    "y" to item.centerY
+                )))
+            }
+        }
     }
 
     private fun releaseScreenshot(): Response {
@@ -1031,6 +1095,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 400 -> Response.Status.BAD_REQUEST
                 403 -> Response.Status.FORBIDDEN
                 404 -> Response.Status.NOT_FOUND
+                409 -> Response.Status.CONFLICT
                 500 -> Response.Status.INTERNAL_ERROR
                 501 -> Response.Status.NOT_IMPLEMENTED
                 503 -> Response.Status.SERVICE_UNAVAILABLE

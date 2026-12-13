@@ -48,7 +48,8 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `launch` | `<package_or_uri> [--package pkg] [--uri uri] [--action act]` | Launch an app by package name or open a deep-link URI |
 | `packages` | `[query] [--query <q>] [--limit 100]` | List or search installed app package names |
 | `screenshot` | `[output.jpg] [--format jpeg\|png\|webp] [--quality 80]` | Capture screen pixels to a file |
-| `parse` | `[--find <text>] [--click]` | Detect text and icons from screen pixels, for screens the UI tree cannot describe. `-parse` APK only |
+| `parse` | `[--find <text>] [--click] [--lines]` | Detect text and icons from screen pixels, for screens the UI tree cannot describe. `--lines` prints one compact line per element. `-parse` APK only |
+| `parse-tap` | `<parseId> <id>` | Tap an element by its id from the latest parse. `-parse` APK only |
 | `notifications` | `[--dismiss <key>] [--dismiss-all]` | Read active notifications or dismiss them |
 | `clipboard` | `[text]` | Get clipboard contents or set clipboard text |
 | `sms` | `[--limit 25] [--send-to <phone> --message <text>]` | Read recent SMS messages or send an SMS |
@@ -123,11 +124,17 @@ companion swipe 720 2000 720 600 --duration 300
    ```bash
    companion parse --find "Play" --click
    ```
-3. For icons without text, list everything and tap the chosen element's `center`:
+3. For icons without text, list everything compactly and tap the chosen element by its id:
    ```bash
-   companion parse
-   companion tap <center_x> <center_y>
+   companion parse --lines
+   # p41 1080x2400 2100ms
+   # 0 text "Fri, Dec 11" @232,259
+   # 7 icon "" @1148,238
+   companion parse-tap p41 7
    ```
+   The first line's `p41` is the parseId. Use the id, not the coordinates: the phone taps that element's center for you.
+4. If `parse-tap` answers `409` ("Screen changed, parse again"), a newer parse exists or none was kept. Parse again and use the new ids. After any tap that changes the screen, parse again before the next `parse-tap`.
+
 `--find` matches only text read on screen; icons are not described. Parsing takes a few seconds (longer on the first call).
 
 ### Flow 6: Reading Notifications & OTP Codes

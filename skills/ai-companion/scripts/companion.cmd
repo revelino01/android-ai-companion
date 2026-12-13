@@ -109,7 +109,20 @@ if /i "%CMD%"=="launch" (
 )
 if /i "%CMD%"=="screenshot" goto cmd_screenshot
 if /i "%CMD%"=="parse" (
-    curl.exe -s -m 120 "%BASE_URL%/parse"
+    if /i "%~2"=="lines" (
+        curl.exe -s -m 120 "%BASE_URL%/parse?format=lines"
+    ) else (
+        curl.exe -s -m 120 "%BASE_URL%/parse"
+        echo.
+    )
+    exit /b 0
+)
+if /i "%CMD%"=="parse-tap" (
+    if "%~3"=="" (
+        echo Usage: companion parse-tap ^<parseId^> ^<id^>
+        exit /b 1
+    )
+    curl.exe -s -X POST "%BASE_URL%/parse/tap" -H "Content-Type: application/json" -d "{\"parseId\":\"%~2\",\"id\":%~3}"
     echo.
     exit /b 0
 )
@@ -157,5 +170,5 @@ exit /b 0
 echo AI Companion CLI (Windows CMD)
 echo.
 echo Usage: companion ^<command^> [args...]
-echo Commands: health, device, ui [prune], tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse, notifications, clipboard [text], stop
+echo Commands: health, device, ui [prune], tap ^<x^> ^<y^>, swipe ^<x1^> ^<y1^> ^<x2^> ^<y2^>, scroll ^<dir^>, press ^<key^>, type ^<text^>, launch ^<pkg_or_uri^>, screenshot [file], parse [lines], parse-tap ^<parseId^> ^<id^>, notifications, clipboard [text], stop
 exit /b 1

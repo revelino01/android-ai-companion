@@ -165,6 +165,12 @@ def main():
     parse_parser = subparsers.add_parser("parse", help="Detect on-screen elements from pixels (on-device OmniParser V2)")
     parse_parser.add_argument("--find", help="Filter elements by OCR text (case-insensitive)")
     parse_parser.add_argument("--click", action="store_true", help="Tap the first match (requires --find)")
+    parse_parser.add_argument("--lines", action="store_true", help="Compact output: one 'id type \"text\" @x,y' line per element")
+
+    # parse-tap
+    parse_tap_parser = subparsers.add_parser("parse-tap", help="Tap an element by id from the latest parse")
+    parse_tap_parser.add_argument("parse_id", help="parseId from the latest parse, e.g. p41")
+    parse_tap_parser.add_argument("id", type=int, help="Element id from that parse")
 
     # notifications
     notif_parser = subparsers.add_parser("notifications", help="Read or manage notifications")
@@ -314,7 +320,17 @@ def main():
     elif args.command == "parse":
         if args.click and not args.find:
             parse_parser.error("--click requires --find")
+        if args.lines and args.find:
+            parse_parser.error("--lines cannot be combined with --find")
         # Inference takes seconds, longer on the first call while the model loads.
+        if args.lines:
+            res = make_request(base_url, "/parse?format=lines", timeout=120)
+            if "raw" in res:
+                print(res["raw"], end="")
+            else:
+                print(json.dumps(res, indent=2))
+                sys.exit(1)
+            return
         res = make_request(base_url, "/parse", timeout=120)
         if not res.get("success"):
             print(json.dumps(res, indent=2))
@@ -329,9 +345,20 @@ def main():
             sys.exit(1)
         print(json.dumps({"success": True, "found": len(matches), "matches": matches}, indent=2))
         if args.click:
-            cx, cy = matches[0]["center"]
-            click_res = make_request(base_url, "/tap", method="POST", data={"x": cx, "y": cy})
-            print(f"Clicked center ({cx}, {cy}): {click_res.get('success')}")
+            parse_id = res["data"]["parseId"]
+            target = matches[0]
+            click_res = make_request(base_url, "/parse/tap", method="POST", data={"parseId": parse_id, "id": target["id"]})
+            if not click_res.get("success"):
+                print(json.dumps(click_res, indent=2))
+                sys.exit(1)
+            cx, cy = target["center"]
+            print(f"Clicked element {target['id']} of {parse_id} at ({cx}, {cy}): True")
+
+    elif args.command == "parse-tap":
+        res = make_request(base_url, "/parse/tap", method="POST", data={"parseId": args.parse_id, "id": args.id})
+        print(json.dumps(res, indent=2))
+        if not res.get("success"):
+            sys.exit(1)
 
     elif args.command == "notifications":
         if args.dismiss_all:

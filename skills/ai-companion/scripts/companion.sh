@@ -56,7 +56,8 @@ Commands:
   launch <package_or_uri>    Launch an app package or deep-link URI
   packages [query]           List or search installed packages
   screenshot [output.jpg]    Capture device screenshot
-  parse                      Detect on-screen elements from pixels
+  parse [lines]              Detect on-screen elements from pixels (lines: compact output)
+  parse-tap <parseId> <id>   Tap an element by id from the latest parse
   notifications              List recent active notifications
   clipboard [text]           Get or set clipboard contents
   sms [limit]                Read recent SMS messages (default 25)
@@ -166,7 +167,23 @@ case "$CMD" in
         echo ""
         ;;
     parse)
-        curl -s -m 120 "${BASE_URL}/parse"
+        if [ "${1:-}" = "lines" ]; then
+            curl -s -m 120 "${BASE_URL}/parse?format=lines"
+        else
+            curl -s -m 120 "${BASE_URL}/parse"
+            echo ""
+        fi
+        ;;
+    parse-tap)
+        if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+            echo "Usage: companion.sh parse-tap <parseId> <id>"
+            exit 1
+        fi
+        case "$1" in *[!A-Za-z0-9]*) echo "parseId must be letters and digits, e.g. p41" >&2; exit 1 ;; esac
+        case "$2" in *[!0-9]*) echo "id must be a number" >&2; exit 1 ;; esac
+        curl -s -X POST "${BASE_URL}/parse/tap" \
+            -H "Content-Type: application/json" \
+            -d "{\"parseId\":\"$1\",\"id\":$2}"
         echo ""
         ;;
     screenshot)
