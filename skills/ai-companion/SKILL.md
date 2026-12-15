@@ -43,7 +43,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `tap` | `<x> <y>` | Tap exact screen coordinates |
 | `longpress` | `<x> <y> [--duration 800]` | Long press at coordinates |
 | `swipe` | `<x1> <y1> <x2> <y2> [--duration 300]` | Drag from `(x1, y1)` to `(x2, y2)` |
-| `scroll` | `<up\|down\|left\|right> [--id <viewId>]` | Scroll screen or target container |
+| `scroll` | `<up\|down\|left\|right> [--id <viewId>]` | Scroll screen or target container; `down` shows what is below |
 | `type` | `<text> [--id <viewId>]` | Enter text into currently focused input or target `viewId` |
 | `press` | `<back\|home\|recents\|power\|notifications\|quick_settings\|enter>` | Trigger system navigation or hardware action |
 | `launch` | `<package_or_uri> [--package pkg] [--uri uri] [--action act]` | Launch an app by package name or open a deep-link URI |

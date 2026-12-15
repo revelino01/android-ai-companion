@@ -153,7 +153,7 @@ Long press at coordinates.
   ```
 
 ### `POST /scroll`
-Scrolls the active window or container.
+Scrolls the active window or container. `direction` names where the content you want to see lies, with or without a `viewId`: `down` brings what is below into view (the finger moves up the screen), `right` brings what is to the right into view. Without a `viewId` it swipes over the middle third of the screen. The response says `"method": "node"` or `"swipe"`. An unknown direction answers 400.
 - **Request Body**:
   ```json
   {

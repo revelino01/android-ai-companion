@@ -418,17 +418,11 @@ class ClawAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Same meaning as POST /scroll: "down" brings the content below into view. */
     fun swipeDirection(direction: String, displayWidth: Int = 1080, displayHeight: Int = 2400): Boolean {
-        val cx = displayWidth / 2
-        val cy = displayHeight / 2
-        val margin = 100
-        return when (direction.lowercase()) {
-            "up" -> swipe(cx, cy + margin, cx, margin)
-            "down" -> swipe(cx, margin, cx, cy + margin)
-            "left" -> swipe(cx + margin, cy, margin, cy)
-            "right" -> swipe(margin, cy, cx + margin, cy)
-            else -> false
-        }
+        val s = ai.openclaw.companion.server.ScrollGesture.forDirection(direction, displayWidth, displayHeight)
+            ?: return false
+        return swipe(s.x1, s.y1, s.x2, s.y2)
     }
 
     // ─── Node Actions ──────────────────────────────────────────

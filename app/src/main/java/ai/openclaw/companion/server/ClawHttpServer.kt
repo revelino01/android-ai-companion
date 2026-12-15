@@ -323,22 +323,22 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
 
+        if (dirStr !in ScrollGesture.DIRECTIONS) {
+            return errorResponse(400, "Unknown scroll direction: $dirStr (use up, down, left or right)")
+        }
+
+        // "down" means the same with or without a viewId: bring the content below into view.
         val success = if (req.viewId != null) {
             service.scrollNode(req.viewId, direction)
         } else {
-            // Fallback: swipe gesture using full physical display bounds
             val dims = ScreenCaptureManager.getScreenMetrics(context)
-            val cx = dims.width / 2
-            val cy = dims.height / 2
-            when (dirStr) {
-                "up" -> service.swipe(cx, dims.height * 2 / 3, cx, dims.height / 3)
-                "down" -> service.swipe(cx, dims.height / 3, cx, dims.height * 2 / 3)
-                "left" -> service.swipe(dims.width * 2 / 3, cy, dims.width / 3, cy)
-                "right" -> service.swipe(dims.width / 3, cy, dims.width * 2 / 3, cy)
-                else -> return errorResponse(400, "Unknown scroll direction: $dirStr")
-            }
+            val s = ScrollGesture.forDirection(dirStr, dims.width, dims.height)!!
+            service.swipe(s.x1, s.y1, s.x2, s.y2)
         }
-        return json(ApiResponse(success))
+        return json(ApiResponse(success, mapOf(
+            "direction" to dirStr,
+            "method" to if (req.viewId != null) "node" else "swipe"
+        )))
     }
 
     // ─── Global Actions ───────────────────────────────────────
