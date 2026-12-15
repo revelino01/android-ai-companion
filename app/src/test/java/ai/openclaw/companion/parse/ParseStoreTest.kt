@@ -59,4 +59,27 @@ class ParseStoreTest {
             ParseStore.formatLines(snap)
         )
     }
+
+    @Test
+    fun parseExpiresOnceAnythingActs() {
+        val store = ParseStore()
+        val snap = store.store(1080, 2400, 10, listOf(play), actionSeq = 7)
+        assertEquals(Lookup.Expired("p1"), store.lookup(snap.parseId, 0, currentActionSeq = 8))
+    }
+
+    @Test
+    fun parseStaysValidWhileNothingActs() {
+        val store = ParseStore()
+        val snap = store.store(1080, 2400, 10, listOf(play), actionSeq = 7)
+        assert(store.lookup(snap.parseId, 0, currentActionSeq = 7) is Lookup.Found)
+        assert(store.lookup(snap.parseId, 0) is Lookup.Found)
+    }
+
+    @Test
+    fun staleWinsOverExpired() {
+        val store = ParseStore()
+        store.store(1080, 2400, 10, listOf(play), actionSeq = 1)
+        store.store(1080, 2400, 10, listOf(play), actionSeq = 2)
+        assert(store.lookup("p1", 0, currentActionSeq = 5) is Lookup.Stale)
+    }
 }

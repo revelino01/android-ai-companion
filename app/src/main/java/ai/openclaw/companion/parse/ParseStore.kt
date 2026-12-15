@@ -5,7 +5,9 @@ package ai.openclaw.companion.parse
  * (POST /parse/tap) instead of copying coordinates. Pure Kotlin, JVM testable.
  *
  * Only the newest parse is kept. A tap that names an older parseId is refused, because
- * the screen may have changed since that parse.
+ * the screen may have changed since that parse. A parse also expires as soon as anything
+ * acts on the screen (a tap, swipe, key press or typing, from any route or port): each
+ * snapshot keeps the phone's action count from when it was taken.
  */
 class ParseStore {
 
@@ -27,7 +29,9 @@ class ParseStore {
         val width: Int,
         val height: Int,
         val elapsedMs: Long,
-        val items: List<Item>
+        val items: List<Item>,
+        /** The phone's action count when the screen was captured for this parse. */
+        val actionSeq: Long = 0L
     )
 
     sealed interface Lookup {
@@ -35,6 +39,8 @@ class ParseStore {
         /** [latestParseId] is null when nothing has been parsed yet. */
         data class Stale(val latestParseId: String?) : Lookup
         data class NoSuchElement(val parseId: String, val count: Int) : Lookup
+        /** [parseId] is the latest parse, but something acted on the screen after it was taken. */
+        data class Expired(val parseId: String) : Lookup
     }
 
     private var counter = 0L
@@ -43,19 +49,23 @@ class ParseStore {
 
     /** Stores a new parse result under the next parseId ("p1", "p2", ...) and returns it. */
     @Synchronized
-    fun store(width: Int, height: Int, elapsedMs: Long, items: List<Item>): Snapshot {
+    fun store(width: Int, height: Int, elapsedMs: Long, items: List<Item>, actionSeq: Long = 0L): Snapshot {
         counter++
-        val snapshot = Snapshot("p$counter", width, height, elapsedMs, items)
+        val snapshot = Snapshot("p$counter", width, height, elapsedMs, items, actionSeq)
         latest = snapshot
         return snapshot
     }
 
     fun latest(): Snapshot? = latest
 
-    fun lookup(parseId: String, id: Int): Lookup {
+    /** [currentActionSeq] is the phone's action count now; null skips the expiry check. */
+    fun lookup(parseId: String, id: Int, currentActionSeq: Long? = null): Lookup {
         val snapshot = latest
         if (snapshot == null || snapshot.parseId != parseId) {
             return Lookup.Stale(snapshot?.parseId)
+        }
+        if (currentActionSeq != null && currentActionSeq != snapshot.actionSeq) {
+            return Lookup.Expired(parseId)
         }
         val item = snapshot.items.firstOrNull { it.id == id }
             ?: return Lookup.NoSuchElement(parseId, snapshot.items.size)
@@ -63,6 +73,10 @@ class ParseStore {
     }
 
     companion object {
+        /** The 409 message for [Lookup.Expired]. */
+        fun expiredMessage(parseId: String): String =
+            "Parse $parseId expired: something tapped, swiped, pressed a key or typed since it was taken, so the screen may have changed. Parse again."
+
         /**
          * Compact text form of a parse, one element per line, for clients that pay per token:
          *

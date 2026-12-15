@@ -25,6 +25,19 @@ class ClawAccessibilityService : AccessibilityService() {
         var instance: ClawAccessibilityService? = null
             private set
 
+        private val actions = java.util.concurrent.atomic.AtomicLong(0)
+
+        /**
+         * Counts everything that acts on the screen: gestures, keys, clicks, typing, app launches.
+         * A parse remembers this count, and its ids expire once it moves on.
+         */
+        val actionSeq: Long get() = actions.get()
+
+        /** Call before anything that may change the screen. */
+        fun noteAction() {
+            actions.incrementAndGet()
+        }
+
         fun isEnabled(context: android.content.Context): Boolean {
             val expected = ComponentName(context, ClawAccessibilityService::class.java)
             val enabled = Settings.Secure.getString(
@@ -244,7 +257,7 @@ class ClawAccessibilityService : AccessibilityService() {
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         val ok = try {
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            act(node, AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         } catch (_: Exception) {
             false
         }
@@ -513,14 +526,14 @@ class ClawAccessibilityService : AccessibilityService() {
 
     fun clickNode(viewId: String): Boolean {
         val node = findNodeById(viewId) ?: return false
-        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        return act(node, AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     fun setText(viewId: String, text: String): Boolean {
         val node = findNodeById(viewId) ?: return false
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return act(node, AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun typeIntoFocusedNode(text: String): Boolean {
@@ -528,7 +541,7 @@ class ClawAccessibilityService : AccessibilityService() {
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return act(focused, AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun scrollNode(viewId: String, direction: Int): Boolean {
@@ -536,29 +549,29 @@ class ClawAccessibilityService : AccessibilityService() {
         val action = if (direction == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        return node.performAction(action)
+        return act(node, action)
     }
 
     fun pressBack(): Boolean {
-        return performGlobalAction(GLOBAL_ACTION_BACK)
+        return globalAction(GLOBAL_ACTION_BACK)
     }
 
     fun pressHome(): Boolean {
-        return performGlobalAction(GLOBAL_ACTION_HOME)
+        return globalAction(GLOBAL_ACTION_HOME)
     }
 
     fun pressRecents(): Boolean {
-        return performGlobalAction(GLOBAL_ACTION_RECENTS)
+        return globalAction(GLOBAL_ACTION_RECENTS)
     }
 
     fun pressNotifications(): Boolean {
-        return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        return globalAction(GLOBAL_ACTION_NOTIFICATIONS)
     }
 
     fun pressQuickSettings(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-        } else performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            globalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        } else globalAction(GLOBAL_ACTION_NOTIFICATIONS)
     }
 
     /** Presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+. */
@@ -566,18 +579,30 @@ class ClawAccessibilityService : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val root = rootInActiveWindow ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        return focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        return act(focused, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     fun pressPowerDialog(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            globalAction(GLOBAL_ACTION_POWER_DIALOG)
         } else false
     }
 
     // ─── Internal ──────────────────────────────────────────────
 
+    private fun globalAction(action: Int): Boolean {
+        noteAction()
+        return performGlobalAction(action)
+    }
+
+    /** performAction on a node, counted as an action on the screen. */
+    private fun act(node: AccessibilityNodeInfo, action: Int, args: Bundle? = null): Boolean {
+        noteAction()
+        return if (args == null) node.performAction(action) else node.performAction(action, args)
+    }
+
     private fun dispatchGestureInternal(gesture: GestureDescription, duration: Long, async: Boolean = false): Boolean {
+        noteAction()
         if (async) {
             return dispatchGesture(gesture, null, null)
         }

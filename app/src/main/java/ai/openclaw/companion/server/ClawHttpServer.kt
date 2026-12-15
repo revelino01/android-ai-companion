@@ -304,6 +304,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             req.viewId != null -> service.clickNode(req.viewId)
             req.text != null -> {
                 val node = service.findNodesByText(req.text).firstOrNull()
+                ClawAccessibilityService.noteAction()
                 node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
             }
             req.x != null && req.y != null -> service.tap(req.x, req.y)
@@ -467,6 +468,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                         ?.takeIf { it != "android" }   // the app chooser: the app picked there is checked once it opens
                 AccessGate.launchBlocked(context, target)?.let { return errorResponse(403, it) }
             }
+            ClawAccessibilityService.noteAction()
             context.startActivity(intent)
             return json(ApiResponse(true, mapOf(
                 "action" to (intent.action ?: ""),
@@ -595,6 +597,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         if (!ScreenParser.AVAILABLE) {
             return ParseRun.Err(501, "This build has no screen parser. Install the -parse APK.")
         }
+        // Taken before the capture: anything that acts on the screen after this expires the parse.
+        val actionSeq = ClawAccessibilityService.actionSeq
         // No explicit size: resizing would disturb frame-stream clients sharing the VirtualDisplay.
         val bitmap = (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
             ?: ClawAccessibilityService.instance?.takeScreenshot()
@@ -623,7 +627,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
 
         // Kept on the phone so POST /parse/tap can tap an element by id.
-        return ParseRun.Ok(parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items))
+        return ParseRun.Ok(parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items, actionSeq))
     }
 
     private fun parseJson(snapshot: ParseStore.Snapshot): Map<String, Any?> = mapOf(
@@ -653,7 +657,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val parseId = req.parseId ?: return errorResponse(400, "Missing parseId")
         val id = req.id ?: return errorResponse(400, "Missing id")
 
-        return when (val found = parseStore.lookup(parseId, id)) {
+        return when (val found = parseStore.lookup(parseId, id, ClawAccessibilityService.actionSeq)) {
+            is ParseStore.Lookup.Expired -> errorResponse(409, ParseStore.expiredMessage(found.parseId))
             is ParseStore.Lookup.Stale -> errorResponse(
                 409,
                 if (found.latestParseId == null) "No parse on record, call GET /parse first"
@@ -705,8 +710,9 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 is ParseRun.Err -> BatchRunner.ParseOutcome.Failed(r.message)
             }
             override fun resolve(parseId: String, id: Int): BatchRunner.Resolved =
-                when (val found = parseStore.lookup(parseId, id)) {
+                when (val found = parseStore.lookup(parseId, id, ClawAccessibilityService.actionSeq)) {
                     is ParseStore.Lookup.Found -> BatchRunner.Resolved.At(found.item.centerX, found.item.centerY)
+                    is ParseStore.Lookup.Expired -> BatchRunner.Resolved.Stale(ParseStore.expiredMessage(found.parseId))
                     is ParseStore.Lookup.Stale -> BatchRunner.Resolved.Stale(
                         if (found.latestParseId == null) "No parse on record, call GET /parse first"
                         else "Screen changed, parse again ($parseId is not the latest parse)"

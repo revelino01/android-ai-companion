@@ -267,6 +267,7 @@ Taps the center of one element from the latest parse, by its `id`, so the client
   ```
 - **Errors**:
   - `409` when `parseId` is not the latest parse ("Screen changed, parse again"), or nothing has been parsed yet. Call `GET /parse` again and use the new ids.
+  - `409` also when anything has tapped, swiped, pressed a key, typed, clicked a node or opened an app since that parse was taken, including a `/parse/tap` on it. A parse describes one screen, so each id is good for one action: parse again after every action.
   - `400` when the body is missing `parseId` or `id`, or `id` is not in that parse.
   - `501` on the standard APK, `503` when the Accessibility Service is off.
 - The phone does not watch the screen between calls. After a tap that changes the screen, parse again before the next `/parse/tap`; the old ids may point at the wrong place even though the `parseId` is still the latest.
@@ -312,7 +313,7 @@ Runs a short, fixed sequence of steps in one call. For sequences that need no lo
     }
   }
   ```
-  - The batch stops at the first failed step: `success` is `false`, `error` names the step, `data.failedStep` is its index and that step has `"ok": false` with an `error`. A stale `parseId` gives that step `"status": 409`; parse again.
+  - The batch stops at the first failed step: `success` is `false`, `error` names the step, `data.failedStep` is its index and that step has `"ok": false` with an `error`. A stale or expired `parseId` gives that step `"status": 409`; parse again.
   - `data.parse` is the closing parse (same shape as `GET /parse`), or `null` with `data.parseError` if it failed.
 - **Errors** (nothing ran): `400` for a malformed batch, more than 8 steps, or an element id after a tap or key press without a parse step between; `501` for a `parse` step on the standard APK; `503` when the Accessibility Service is off.
 
