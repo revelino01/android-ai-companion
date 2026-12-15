@@ -19,8 +19,57 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get version info
+        id: version
+        run: |
+          # Get the latest release tag, default to v0.0.0 if none
+          LATEST_TAG=$(git tag --sort=-v:refname | head -1 || echo "v0.0.0")
+          echo "latest_tag=$LATEST_TAG" >> $GITHUB_OUTPUT
+          
+          # Parse current version
+          if [[ "$LATEST_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+          else
+            MAJOR=0
+            MINOR=0
+            PATCH=0
+          fi
+          
+          # Determine release type
+          RELEASE_TYPE="${{ github.event.inputs.release_type || 'patch' }}"
+          
+          # Increment version
+          case "$RELEASE_TYPE" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+          esac
+          
+          VERSION="v${MAJOR}.${MINOR}.${PATCH}"
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "name=${MAJOR}.${MINOR}.${PATCH}" >> $GITHUB_OUTPUT
+          # Android versionCode must only go up: major*1000000 + minor*1000 + patch
+          echo "code=$((MAJOR * 1000000 + MINOR * 1000 + PATCH))" >> $GITHUB_OUTPUT
+          echo "Building release $VERSION"
+
+  build:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION_ARGS: -PappVersionName=${{ needs.version.outputs.name }} -PappVersionCode=${{ needs.version.outputs.code }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,10 +111,10 @@ jobs:
           python tools/export_icon_detect.py
 
       - name: Unit tests
-        run: ./gradlew test${{ matrix.task }}DebugUnitTest
+        run: ./gradlew test${{ matrix.task }}DebugUnitTest $VERSION_ARGS
 
       - name: Build Debug APK
-        run: ./gradlew assemble${{ matrix.task }}Debug
+        run: ./gradlew assemble${{ matrix.task }}Debug $VERSION_ARGS
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -75,7 +124,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: build
+    needs: [version, build]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -90,51 +139,19 @@ jobs:
         with:
           path: artifacts
 
-      - name: Get version info
-        id: version
-        run: |
-          # Get the latest release tag, default to v0.0.0 if none
-          LATEST_TAG=$(git tag --sort=-v:refname | head -1 || echo "v0.0.0")
-          echo "latest_tag=$LATEST_TAG" >> $GITHUB_OUTPUT
-          
-          # Parse current version
-          if [[ "$LATEST_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            MAJOR="${BASH_REMATCH[1]}"
-            MINOR="${BASH_REMATCH[2]}"
-            PATCH="${BASH_REMATCH[3]}"
-          else
-            MAJOR=0
-            MINOR=0
-            PATCH=0
-          fi
-          
-          # Determine release type
-          RELEASE_TYPE="${{ github.event.inputs.release_type || 'patch' }}"
-          
-          # Increment version
-          case "$RELEASE_TYPE" in
-            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
-            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
-            patch) PATCH=$((PATCH + 1)) ;;
-          esac
-          
-          VERSION="v${MAJOR}.${MINOR}.${PATCH}"
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Building release $VERSION"
-
       - name: Rename APKs with version
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
+          VERSION="${{ needs.version.outputs.version }}"
           cp artifacts/ai-companion-debug-standard/*.apk "ai-companion-${VERSION}.apk"
           cp artifacts/ai-companion-debug-parse/*.apk "ai-companion-${VERSION}-parse.apk"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.version }}
-          name: AI Companion ${{ steps.version.outputs.version }}
+          tag_name: ${{ needs.version.outputs.version }}
+          name: AI Companion ${{ needs.version.outputs.version }}
           body: |
-            ## AI Companion ${{ steps.version.outputs.version }}
+            ## AI Companion ${{ needs.version.outputs.version }}
             
             Android companion app for AI agents — replaces ADB with a fast local HTTP automation API.
             

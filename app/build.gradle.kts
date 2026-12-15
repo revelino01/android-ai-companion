@@ -11,8 +11,9 @@ android {
         applicationId = "ai.openclaw.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // CI passes the release number (v0.0.41 -> name "0.0.41", code 41); local builds stay dev.
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
     }
 
     // standard: no native code, any CPU, MIT.
