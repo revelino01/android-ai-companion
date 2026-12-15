@@ -1048,19 +1048,19 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
     // ─── Packages ──────────────────────────────────────────────
 
+    /** GET /packages?q=&offset=0&limit=100&launchable=true: one page, sorted by name, with the total. */
     private fun getPackages(params: Map<String, String>): Response {
-        val query = params["q"]?.lowercase()
+        val paging = PackagePage.parse(params["offset"], params["limit"])
+        if (paging is PackagePage.Parsed.Error) return errorResponse(400, paging.message)
+        val ok = paging as PackagePage.Parsed.Ok
+        val launchableOnly = params["launchable"]?.toBooleanStrictOrNull() ?: false
         val pm = context.packageManager
-        val apps = pm.getInstalledApplications(0)
-            .filter { query == null || it.packageName.lowercase().contains(query) || (pm.getApplicationLabel(it).toString().lowercase().contains(query)) }
-            .take(params["limit"]?.toIntOrNull() ?: 100)
-            .map {
-                mapOf(
-                    "package" to it.packageName,
-                    "name" to pm.getApplicationLabel(it).toString()
-                )
-            }
-        return json(ApiResponse(true, apps))
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launchable = pm.queryIntentActivities(launcher, 0).map { it.activityInfo.packageName }.toSet()
+        val apps = pm.getInstalledApplications(0).map {
+            PackagePage.App(it.packageName, pm.getApplicationLabel(it).toString(), it.packageName in launchable)
+        }
+        return json(ApiResponse(true, PackagePage.page(apps, params["q"], launchableOnly, ok.offset, ok.limit)))
     }
 
     // ─── Settings Database ────────────────────────────────────

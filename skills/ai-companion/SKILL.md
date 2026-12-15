@@ -47,7 +47,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `type` | `<text> [--id <viewId>]` | Enter text into currently focused input or target `viewId` |
 | `press` | `<back\|home\|recents\|power\|notifications\|quick_settings\|enter>` | Trigger system navigation or hardware action |
 | `launch` | `<package_or_uri> [--package pkg] [--uri uri] [--action act]` | Launch an app by package name or open a deep-link URI |
-| `packages` | `[query] [--query <q>] [--limit 100]` | List or search installed app package names |
+| `packages` | `[query] [--query <q>] [--limit 100] [--offset 0] [--launchable]` | List or search installed apps, a page at a time; the answer has `total` and `nextOffset` |
 | `screenshot` | `[output.jpg] [--format jpeg\|png\|webp] [--quality 80]` | Capture screen pixels to a file |
 | `parse` | `[--find <text>] [--click] [--lines]` | Detect text and icons from screen pixels, for screens the UI tree cannot describe. `--lines` prints one compact line per element. `-parse` APK only |
 | `parse-tap` | `<parseId> <id>` | Tap an element by its id from the latest parse. `-parse` APK only |

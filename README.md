@@ -32,7 +32,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/calls` | GET | Read call logs (`?limit=25`) |
 | `/clipboard` | GET/POST | Read or write device clipboard |
 | `/device` | GET | Device info (screen resolution, model, SDK level) |
-| `/packages` | GET | List installed packages (`?q=name&limit=100`) |
+| `/packages` | GET | List installed packages, a page at a time with a total (`?q=name&offset=0&limit=100&launchable=true`) |
 | `/screenshot` | GET | Screenshot capture (`?format=jpeg|png|webp&quality=80`) |
 | `/parse` | GET | Detect text and icons from screen pixels (on-device OmniParser V2; `-parse` APK only). `?format=lines` gives one compact line per element |
 | `/parse/tap` | POST | Tap an element from the latest parse by `parseId` and `id`; `409` if that parse is no longer the latest (`-parse` APK only) |

@@ -357,7 +357,11 @@ Clears all non-ongoing notifications.
 - `?limit=25`
 
 ### `GET /packages`
-- `?q=query&limit=100`
+- `?q=query&offset=0&limit=100&launchable=true`
+  - `q` (optional): part of a package or app name, ignoring case.
+  - `offset` (default `0`) and `limit` (default `100`, at most `500`): one page of the list, sorted by app name.
+  - `launchable` (default `false`): `true` keeps only apps with a home-screen icon, leaving out system parts.
+- **Response**: `data` is `{"total": 212, "offset": 0, "limit": 100, "nextOffset": 100, "packages": [{"package": "com.whatsapp", "name": "WhatsApp", "launchable": true}, ...]}`. `total` counts every match, and `nextOffset` is `null` on the last page.
 
 ### `GET` / `POST` / `DELETE /settings/{system|secure|global}`
 Read, write, or clear Android settings entries (`system` requires **Modify system settings** / `WRITE_SETTINGS`; `secure` and `global` require `WRITE_SECURE_SETTINGS` granted via ADB).

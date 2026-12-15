@@ -163,7 +163,9 @@ def main():
     pkg_parser = subparsers.add_parser("packages", help="List or search installed packages")
     pkg_parser.add_argument("query_pos", nargs="?", default=None, metavar="query", help="Optional package/app name query")
     pkg_parser.add_argument("--query", "-q", default=None, help="Package or app name query")
-    pkg_parser.add_argument("--limit", type=int, default=100, help="Max packages to return (default: 100)")
+    pkg_parser.add_argument("--limit", type=int, default=100, help="Packages per page (default: 100, at most 500)")
+    pkg_parser.add_argument("--offset", type=int, default=0, help="Skip this many matches (use nextOffset from the last page)")
+    pkg_parser.add_argument("--launchable", action="store_true", help="Only apps with a home-screen icon")
 
     # screenshot
     ss_parser = subparsers.add_parser("screenshot", help="Capture a device screenshot")
@@ -329,7 +331,8 @@ def main():
     elif args.command == "packages":
         query = args.query if args.query is not None else (args.query_pos or "")
         q = urllib.parse.quote(query)
-        res = make_request(base_url, f"/packages?q={q}&limit={args.limit}")
+        launchable = "&launchable=true" if args.launchable else ""
+        res = make_request(base_url, f"/packages?q={q}&offset={args.offset}&limit={args.limit}{launchable}")
         print(json.dumps(res, indent=2))
 
     elif args.command == "screenshot":
