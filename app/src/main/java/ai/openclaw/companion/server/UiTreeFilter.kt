@@ -50,6 +50,8 @@ object UiTreeFilter {
      *   built from the text of the display-only nodes inside it (stopping at nested interactive
      *   nodes). This is how a clickable row whose title sits in a child TextView stays readable.
      * - Every key the full tree has on a node (bounds, viewId, and anything added later) is kept.
+     * - Nodes with `"visibleToUser": false` are left out with everything under them, and their
+     *   text is not used for labels: the user can't see them, so they can't be acted on.
      */
     fun interactiveOnly(root: Map<String, Any?>): Map<String, Any?> {
         val result = LinkedHashMap(root)
@@ -63,6 +65,7 @@ object UiTreeFilter {
     private fun collectInteractive(nodes: List<Map<String, Any?>>): List<Map<String, Any?>> {
         val out = mutableListOf<Map<String, Any?>>()
         for (node in nodes) {
+            if (!UiVisibility.isVisible(node)) continue
             if (isInteractive(node)) {
                 val copy = LinkedHashMap(node)
                 copy.remove("children")
@@ -88,7 +91,7 @@ object UiTreeFilter {
 
     private fun gatherText(nodes: List<Map<String, Any?>>, parts: MutableList<String>) {
         for (node in nodes) {
-            if (isInteractive(node)) continue
+            if (isInteractive(node) || !UiVisibility.isVisible(node)) continue
             val t = text(node, "text")
             val d = text(node, "contentDescription")
             if (!t.isNullOrBlank()) parts.add(t.trim())

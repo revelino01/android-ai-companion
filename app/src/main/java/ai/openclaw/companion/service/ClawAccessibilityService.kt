@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.openclaw.companion.model.TreeNode
+import ai.openclaw.companion.server.UiVisibility
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -108,6 +109,9 @@ class ClawAccessibilityService : AccessibilityService() {
      *
      * When [nodes] is given, every node read is added to it and its index is written as the
      * node's "id", so POST /ui/set can find the node again by that id.
+     *
+     * Bounds are clipped to the screen. Nodes the user can't see get "visibleToUser": false, and
+     * interactive nodes drawn under a later clickable node get "coveredBy" (see [UiVisibility]).
      */
     fun dumpUiMap(
         maxDepth: Int = 50,
@@ -116,7 +120,10 @@ class ClawAccessibilityService : AccessibilityService() {
     ): Map<String, Any?> {
         val root = rootInActiveWindow ?: return mapOf("className" to "empty", "text" to "No active window")
         val rect = Rect()
-        return buildNodeMap(root, 0, maxDepth, pruneEmpty, rect, nodes)
+        val screen = ScreenCaptureManager.getScreenMetrics(this)
+        val map = buildNodeMap(root, 0, maxDepth, pruneEmpty, rect, nodes, screen.width, screen.height)
+        UiVisibility.markCovered(map)
+        return map
     }
 
     private fun buildNodeMap(
@@ -125,7 +132,9 @@ class ClawAccessibilityService : AccessibilityService() {
         maxDepth: Int,
         pruneEmpty: Boolean,
         rect: Rect,
-        nodes: MutableList<AccessibilityNodeInfo>?
+        nodes: MutableList<AccessibilityNodeInfo>?,
+        screenWidth: Int,
+        screenHeight: Int
     ): Map<String, Any?> {
         val id = nodes?.let { it.add(node); it.size - 1 }
         val className = node.className?.toString()?.takeLastWhile { it != '.' } ?: ""
@@ -134,14 +143,19 @@ class ClawAccessibilityService : AccessibilityService() {
         val viewId = node.viewIdResourceName?.toString() ?: ""
 
         node.getBoundsInScreen(rect)
-        val bounds = "${rect.left},${rect.top},${rect.right},${rect.bottom}"
+        // Clip to the screen; a node with nothing on screen keeps its (ordered) raw bounds,
+        // so a client can still tell which way to scroll to reach it.
+        val raw = UiVisibility.normalize(rect.left, rect.top, rect.right, rect.bottom)
+        val onScreen = UiVisibility.clip(raw, screenWidth, screenHeight)
+        val visible = node.isVisibleToUser && onScreen != null
+        val bounds = (onScreen ?: raw).wire()
 
         val children = mutableListOf<Map<String, Any?>>()
         if (depth < maxDepth) {
             val childCount = node.childCount
             for (i in 0 until childCount) {
                 val child = node.getChild(i) ?: continue
-                val childMap = buildNodeMap(child, depth + 1, maxDepth, pruneEmpty, rect, nodes)
+                val childMap = buildNodeMap(child, depth + 1, maxDepth, pruneEmpty, rect, nodes, screenWidth, screenHeight)
                 if (pruneEmpty && childMap.isEmpty()) {
                     continue
                 }
@@ -169,6 +183,7 @@ class ClawAccessibilityService : AccessibilityService() {
             "scrollable" to isScrollable,
             "enabled" to node.isEnabled
         ))
+        if (!visible) result["visibleToUser"] = false
 
         if (node.isCheckable) result["checked"] = node.isChecked
         if (node.isSelected) result["selected"] = true

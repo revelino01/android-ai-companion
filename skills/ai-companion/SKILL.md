@@ -72,6 +72,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 **Every `companion ui` call must say `all` or `interactive`.** There is no default; leaving it out is an error.
 - `interactive`: only nodes you can tap, long press, type into, scroll, check or slide. Use it to find something to act on. A clickable row with no text of its own gets a `label` made from the text inside it, and `--find` searches that label too.
 - `all`: every node, including display-only ones (plain text, images, scores, health bars, progress bars, status values). Use it to read what the screen shows, or when `interactive` doesn't list what you expected.
+- Nodes the user can't see carry `"visibleToUser": false` (hidden, or below or above the screen). Don't tap them. A node with `"coveredBy": <id>` sits under another view, so a tap at its center hits that view instead: scroll first.
 
 ---
 

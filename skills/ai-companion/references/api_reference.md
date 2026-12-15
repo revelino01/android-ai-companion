@@ -81,6 +81,10 @@ Dumps the current screen accessibility hierarchy tree.
   }
   ```
   Only written when true: `selected`, `longClickable`, `editable`, `adjustable`. `checked` is present only on checkable nodes. `label` appears only with `filter=interactive`.
+- **What the user can see**:
+  - `bounds` is clipped to the screen. A node with nothing on screen keeps its own bounds (corners in order), so you can tell which way to scroll to it.
+  - `"visibleToUser": false` (written only when false): the node is hidden, or none of it is on screen. Don't tap it. `filter=interactive` leaves these nodes out, with everything under them, and never uses their text in a `label`.
+  - `"coveredBy": 31`: the middle of this interactive node sits under node 31, a clickable node drawn later (a floating search bar, a bottom sheet, a FAB). A tap at its center would hit node 31. Scroll it clear first, or click it by node. This is a best guess from tree order.
 - **Bounds Format**: `"left,top,right,bottom"`.
   - Center X: `(left + right) / 2`
   - Center Y: `(top + bottom) / 2`
