@@ -17,8 +17,11 @@ class BatchRunnerTest {
         val tapOk: Boolean = true,
         val typeOk: Boolean = true,
         /** App access: block every step except "press back". */
-        val blockApp: Boolean = false
+        val blockApp: Boolean = false,
+        /** What the phone says when an action fails. */
+        val reason: String? = null
     ) : BatchRunner.Device {
+        override fun lastFailure(): String? = reason
         override fun blockedFor(step: BatchRunner.Step?): String? =
             if (!blockApp || (step is BatchRunner.Step.Press && step.key == "back")) null else "Bank is blocked"
         val log = mutableListOf<String>()
@@ -86,6 +89,16 @@ class BatchRunnerTest {
         assertEquals(0, r.data["failedStep"])
         assertEquals(0, r.data["completed"])
         assertEquals(listOf("type hi", "sleep 300", "parse"), dev.log)
+    }
+
+    @Test
+    fun failedStepCarriesThePhonesReason() {
+        val dev = FakeDevice(typeOk = false, reason = "No text field has input focus. Tap or click the field first.")
+        val r = BatchRunner(dev).let { it.run(it.plan(steps(mapOf("type" to "hi")))) }
+        assertFalse(r.success)
+        @Suppress("UNCHECKED_CAST")
+        val first = (r.data["steps"] as List<Map<String, Any?>>)[0]
+        assertEquals("No text field has input focus. Tap or click the field first.", first["error"])
     }
 
     @Test

@@ -69,6 +69,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val uri = session.uri ?: return errorResponse(400, "No URI")
         val method = session.method
+        // Keep-alive connections reuse this thread; drop any reason a previous request left.
+        ClawAccessibilityService.clearFailure()
 
         return try {
             val params = parseParams(session)
@@ -294,23 +296,26 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         return json(ApiResponse(true, results))
     }
 
+    /**
+     * A finished action: on failure, success is false (still HTTP 200, as before) and "error"
+     * says why, from the service's reason or [fallback].
+     */
+    private fun done(ok: Boolean, data: Any? = null, fallback: String = "The action was not performed."): Response =
+        if (ok) json(ApiResponse(true, data))
+        else json(ApiResponse(false, data, ClawAccessibilityService.takeFailure() ?: fallback))
+
     private fun clickNode(session: IHTTPSession): Response {
         val service = ClawAccessibilityService.instance
             ?: return errorResponse(503, "Accessibility service not enabled")
 
         val req = parseBody(session, ClickRequest::class.java) ?: return errorResponse(400, "Invalid request")
 
-        val success = when {
-            req.viewId != null -> service.clickNode(req.viewId)
-            req.text != null -> {
-                val node = service.findNodesByText(req.text).firstOrNull()
-                ClawAccessibilityService.noteAction()
-                node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
-            }
-            req.x != null && req.y != null -> service.tap(req.x, req.y)
-            else -> return errorResponse(400, "Provide viewId, text, or x,y coordinates")
+        if (req.viewId != null || req.text != null) {
+            val out = service.clickMatching(req.viewId, req.text)
+            return json(ApiResponse(out.success, out.data, out.error))
         }
-        return json(ApiResponse(success))
+        if (req.x == null || req.y == null) return errorResponse(400, "Provide viewId, text, or x,y coordinates")
+        return done(service.tap(req.x, req.y), mapOf("method" to "tap", "tapped" to listOf(req.x, req.y)))
     }
 
     // ─── Gestures ─────────────────────────────────────────────
@@ -323,7 +328,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val duration = req.duration ?: 50L
         val async = req.async ?: false
         val success = service.tap(req.x, req.y, duration, async)
-        return json(ApiResponse(success, mapOf("x" to req.x, "y" to req.y, "duration" to duration, "async" to async)))
+        return done(success, mapOf("x" to req.x, "y" to req.y, "duration" to duration, "async" to async))
     }
 
     private fun swipe(session: IHTTPSession): Response {
@@ -334,7 +339,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val duration = req.duration ?: 300L
         val async = req.async ?: false
         val success = service.swipe(req.x1, req.y1, req.x2, req.y2, duration, async)
-        return json(ApiResponse(success))
+        return done(success)
     }
 
     private fun longPress(session: IHTTPSession): Response {
@@ -345,7 +350,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val duration = req.duration ?: 500L
         val async = req.async ?: false
         val success = service.longPress(req.x, req.y, duration, async)
-        return json(ApiResponse(success))
+        return done(success)
     }
 
     private fun scroll(session: IHTTPSession): Response {
@@ -370,10 +375,10 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             val s = ScrollGesture.forDirection(dirStr, dims.width, dims.height)!!
             service.swipe(s.x1, s.y1, s.x2, s.y2)
         }
-        return json(ApiResponse(success, mapOf(
+        return done(success, mapOf(
             "direction" to dirStr,
             "method" to if (req.viewId != null) "node" else "swipe"
-        )))
+        ))
     }
 
     // ─── Global Actions ───────────────────────────────────────
@@ -388,7 +393,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             AccessGate.appBlocked(context)?.let { return errorResponse(403, it) }
         }
         val success = pressByName(service, key) ?: return errorResponse(400, "Unknown key: $key")
-        return json(ApiResponse(success))
+        return done(success, mapOf("key" to key.lowercase()), "Android did not perform $key.")
     }
 
     /** Shared by /press and /batch. Returns null for an unknown key name. */
@@ -423,11 +428,16 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 if (AccessGate.featureBlocked(context, AccessPolicy.Feature.CLIPBOARD) != null) {
                     return errorResponse(403, "No focused text field, and the clipboard fallback is turned off in Claw Companion's App access settings.")
                 }
+                ClawAccessibilityService.clearFailure()
                 setClipboardText(text)
+                return json(ApiResponse(true, mapOf(
+                    "method" to "clipboard",
+                    "note" to "No text field had focus, so the text was copied to the clipboard instead. Tap a field and paste, or click the field and type again."
+                )))
             }
             true
         }
-        return json(ApiResponse(success))
+        return done(success, mapOf("method" to if (req.viewId != null) "node" else "focused"))
     }
 
     // ─── Intents ───────────────────────────────────────────────
@@ -703,6 +713,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 else AccessGate.appBlocked(context)
             override fun tap(x: Int, y: Int): Boolean = service.tap(x, y)
             override fun press(key: String): Boolean? = pressByName(service, key)
+            override fun lastFailure(): String? = ClawAccessibilityService.takeFailure()
             override fun type(text: String): Boolean = service.typeIntoFocusedNode(text)
             override fun sleep(ms: Long) = Thread.sleep(ms)
             override fun parse(): BatchRunner.ParseOutcome = when (val r = runParse()) {

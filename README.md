@@ -13,7 +13,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/` or `/health` | GET | Health check & service status |
 | `/ui` | GET | Accessibility tree as JSON. `filter=all` (full tree) or `filter=interactive` (actionable nodes only) is required (`?filter=all&depth=50&prune=true`) |
 | `/ui/find` | POST | Find nodes by `viewId` or `text` |
-| `/ui/click` | POST | Click by `viewId` or `x,y` coordinates |
+| `/ui/click` | POST | Click by `viewId`, `text` or `x,y`; says which node it clicked, or why not |
 | `/ui/set` | POST | Set an editable node's text by `treeId` and node `id` from the latest `/ui` read (no tap, no keyboard) |
 | `/tap` | POST | Tap at `x,y` coordinates |
 | `/swipe` | POST | Swipe gesture (`x1, y1, x2, y2, duration`) |

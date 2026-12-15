@@ -105,6 +105,8 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
    companion tap <center_x> <center_y>
    ```
    Node bounds format is `"left,top,right,bottom"`; `companion ui <all|interactive> --find` automatically computes `"center": [cx, cy]`.
+- A click by text or viewId clicks the nearest clickable parent of a visible match and answers with `matched` and `clicked` nodes. When it fails, read `error`: it says whether nothing matched, the match is off screen (scroll first) or the app refused.
+- Any action that fails answers `success: false` with an `error` reason. Read it before retrying.
 
 ### Flow 3: Form Input & Typing
 **Fastest: set the field by its node id (no tap, no keyboard).**
@@ -125,6 +127,7 @@ companion ui-set u7 4 "My Message"  # sets the text directly
    ```bash
    companion type "My Message"
    ```
+   If the answer has `"method": "clipboard"`, no field had focus and nothing was typed: tap the field and try again.
 3. Hide keyboard if necessary:
    ```bash
    companion press back

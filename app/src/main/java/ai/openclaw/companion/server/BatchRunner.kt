@@ -46,6 +46,8 @@ class BatchRunner(private val device: Device) {
          * screen, or null. [step] is null for the closing parse. Waits are never checked.
          */
         fun blockedFor(step: Step?): String? = null
+        /** Why the last tap, key or type returned false, if the phone said; then forgotten. */
+        fun lastFailure(): String? = null
     }
 
     sealed class ParseOutcome {
@@ -203,7 +205,7 @@ class BatchRunner(private val device: Device) {
                 is Step.TapAt -> {
                     out["x"] = step.x; out["y"] = step.y
                     ok = device.tap(step.x, step.y)
-                    if (!ok) out["error"] = "Tap was not performed"
+                    if (!ok) out["error"] = device.lastFailure() ?: "Tap was not performed"
                 }
                 is Step.TapId -> {
                     out["id"] = step.id
@@ -217,7 +219,7 @@ class BatchRunner(private val device: Device) {
                         is Resolved.At -> {
                             out["x"] = target.x; out["y"] = target.y
                             ok = device.tap(target.x, target.y)
-                            if (!ok) out["error"] = "Tap was not performed"
+                            if (!ok) out["error"] = device.lastFailure() ?: "Tap was not performed"
                         }
                         is Resolved.Stale -> { ok = false; out["status"] = 409; out["error"] = target.message }
                         is Resolved.Failed -> { ok = false; out["error"] = target.message }
@@ -226,13 +228,13 @@ class BatchRunner(private val device: Device) {
                 is Step.Type -> {
                     out["text"] = step.text
                     ok = device.type(step.text)
-                    if (!ok) out["error"] = "No focused text field to type into"
+                    if (!ok) out["error"] = device.lastFailure() ?: "No focused text field to type into"
                 }
                 is Step.Press -> {
                     out["key"] = step.key
                     when (device.press(step.key)) {
                         true -> {}
-                        false -> { ok = false; out["error"] = "Key ${step.key} was not performed" }
+                        false -> { ok = false; out["error"] = device.lastFailure() ?: "Key ${step.key} was not performed" }
                         null -> { ok = false; out["error"] = "Unknown key: ${step.key}" }
                     }
                 }

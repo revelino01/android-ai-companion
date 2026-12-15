@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.openclaw.companion.model.TreeNode
+import ai.openclaw.companion.server.ClickTarget
 import ai.openclaw.companion.server.UiVisibility
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -36,6 +37,24 @@ class ClawAccessibilityService : AccessibilityService() {
         /** Call before anything that may change the screen. */
         fun noteAction() {
             actions.incrementAndGet()
+        }
+
+        private const val NO_WINDOW = "No app window is active to read."
+        private const val NO_FOCUS = "No text field has input focus. Tap or click the field first."
+
+        private val failure = ThreadLocal<String?>()
+
+        /**
+         * Why the last action on this thread returned false, then forgets it. Each HTTP
+         * request runs on its own thread, so one request never sees another's reason.
+         */
+        fun takeFailure(): String? = failure.get().also { failure.remove() }
+
+        fun clearFailure() = failure.remove()
+
+        internal fun fail(reason: String): Boolean {
+            failure.set(reason)
+            return false
         }
 
         fun isEnabled(context: android.content.Context): Boolean {
@@ -310,7 +329,7 @@ class ClawAccessibilityService : AccessibilityService() {
     }
 
     fun tap(x: Int, y: Int, duration: Long = 50, async: Boolean = false): Boolean {
-        if (x < 0 || y < 0) return false
+        if (x < 0 || y < 0) return fail("Coordinates must be 0 or more, got $x,$y.")
         clearActiveStroke()
         val safeDur = duration.coerceIn(1L, 60_000L)
         return try {
@@ -319,13 +338,13 @@ class ClawAccessibilityService : AccessibilityService() {
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
             dispatchGestureInternal(gesture, safeDur, async)
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, duration: Long = 300, async: Boolean = false): Boolean {
-        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return false
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return fail("Coordinates must be 0 or more.")
         clearActiveStroke()
         val safeDur = duration.coerceIn(1L, 60_000L)
         return try {
@@ -337,13 +356,13 @@ class ClawAccessibilityService : AccessibilityService() {
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
             dispatchGestureInternal(gesture, safeDur, async)
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
     fun longPress(x: Int, y: Int, duration: Long = 500, async: Boolean = false): Boolean {
-        if (x < 0 || y < 0) return false
+        if (x < 0 || y < 0) return fail("Coordinates must be 0 or more, got $x,$y.")
         clearActiveStroke()
         val safeDur = duration.coerceIn(1L, 60_000L)
         return try {
@@ -352,8 +371,8 @@ class ClawAccessibilityService : AccessibilityService() {
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
             dispatchGestureInternal(gesture, safeDur, async)
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -524,28 +543,117 @@ class ClawAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** What POST /ui/click by text or viewId did: [data] names the node it matched and clicked. */
+    data class ClickOutcome(val success: Boolean, val data: Map<String, Any?>, val error: String?)
+
+    /**
+     * Click by text or viewId the way a person would: pick a match the user can see, then click
+     * its nearest clickable ancestor (a label inside a row clicks the row). See ClickTarget.
+     */
+    fun clickMatching(viewId: String?, text: String?): ClickOutcome {
+        val query = viewId ?: text ?: return ClickOutcome(false, emptyMap(), "Provide viewId or text.")
+        val root = rootInActiveWindow ?: return ClickOutcome(false, emptyMap(), NO_WINDOW)
+        val matches = if (viewId != null) findNodesById(root, viewId) else findNodesByText(query)
+        val screen = ScreenCaptureManager.getScreenMetrics(this)
+        val candidates = matches.mapIndexed { i, node ->
+            val r = Rect().also { node.getBoundsInScreen(it) }
+            val box = UiVisibility.clip(UiVisibility.normalize(r.left, r.top, r.right, r.bottom), screen.width, screen.height)
+            val label = node.text?.toString() ?: node.contentDescription?.toString()
+            ClickTarget.Candidate(
+                index = i,
+                visible = node.isVisibleToUser && box != null,
+                exact = viewId != null || label?.trim()?.equals(query.trim(), ignoreCase = true) == true,
+                clickableDepth = clickableDepth(node),
+                box = box
+            )
+        }
+        val noun = if (viewId != null) "viewId \"$viewId\"" else "\"$query\""
+        return when (val choice = ClickTarget.pick(noun, candidates)) {
+            is ClickTarget.Choice.None -> ClickOutcome(false, mapOf("matches" to matches.size), choice.reason)
+            is ClickTarget.Choice.Node -> {
+                val match = matches[choice.index]
+                val target = ancestor(match, choice.depth) ?: match
+                val info = mapOf(
+                    "method" to "node",
+                    "matches" to matches.size,
+                    "matched" to describe(match),
+                    "clicked" to describe(target)
+                )
+                if (act(target, AccessibilityNodeInfo.ACTION_CLICK)) ClickOutcome(true, info, null)
+                else ClickOutcome(false, info, takeFailure())
+            }
+            is ClickTarget.Choice.Tap -> {
+                val match = matches[choice.index]
+                val info = mapOf(
+                    "method" to "tap",
+                    "matches" to matches.size,
+                    "matched" to describe(match),
+                    "tapped" to listOf(choice.x, choice.y)
+                )
+                if (tap(choice.x, choice.y)) ClickOutcome(true, info, null)
+                else ClickOutcome(false, info, takeFailure())
+            }
+        }
+    }
+
+    private fun findNodesById(root: AccessibilityNodeInfo, viewId: String): List<AccessibilityNodeInfo> {
+        try {
+            val native = root.findAccessibilityNodeInfosByViewId(viewId)
+            if (!native.isNullOrEmpty()) return native
+        } catch (_: Exception) {}
+        return listOfNotNull(findNodeByIdRecursive(root, viewId))
+    }
+
+    /** Steps up to the nearest enabled clickable node (0 = itself), or null within 8 levels. */
+    private fun clickableDepth(node: AccessibilityNodeInfo): Int? {
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth <= 8) {
+            if (current.isClickable && current.isEnabled) return depth
+            current = current.parent
+            depth++
+        }
+        return null
+    }
+
+    private fun ancestor(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        repeat(depth) { current = current?.parent }
+        return current
+    }
+
+    private fun describe(node: AccessibilityNodeInfo): Map<String, Any?> {
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        return mapOf(
+            "text" to (node.text?.toString() ?: node.contentDescription?.toString()),
+            "className" to node.className?.toString()?.substringAfterLast('.'),
+            "viewId" to node.viewIdResourceName,
+            "bounds" to "${r.left},${r.top},${r.right},${r.bottom}"
+        )
+    }
+
     fun clickNode(viewId: String): Boolean {
-        val node = findNodeById(viewId) ?: return false
+        val node = findNodeById(viewId) ?: return fail("No node with viewId \"$viewId\" on screen.")
         return act(node, AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     fun setText(viewId: String, text: String): Boolean {
-        val node = findNodeById(viewId) ?: return false
+        val node = findNodeById(viewId) ?: return fail("No node with viewId \"$viewId\" on screen.")
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         return act(node, AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun typeIntoFocusedNode(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        val root = rootInActiveWindow ?: return fail(NO_WINDOW)
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail(NO_FOCUS)
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         return act(focused, AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun scrollNode(viewId: String, direction: Int): Boolean {
-        val node = findNodeById(viewId) ?: return false
+        val node = findNodeById(viewId) ?: return fail("No node with viewId \"$viewId\" on screen.")
         val action = if (direction == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -576,35 +684,56 @@ class ClawAccessibilityService : AccessibilityService() {
 
     /** Presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+. */
     fun pressEnter(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        val root = rootInActiveWindow ?: return false
-        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-        return act(focused, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fail("enter needs Android 11 or newer.")
+        val root = rootInActiveWindow ?: return fail(NO_WINDOW)
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail(NO_FOCUS)
+        if (act(focused, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
+        return fail("The focused field has no enter action (it may be a single-line field with no search or send key).")
     }
 
     fun pressPowerDialog(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             globalAction(GLOBAL_ACTION_POWER_DIALOG)
-        } else false
+        } else fail("The power menu needs Android 11 or newer.")
     }
 
     // ─── Internal ──────────────────────────────────────────────
 
     private fun globalAction(action: Int): Boolean {
         noteAction()
-        return performGlobalAction(action)
+        if (performGlobalAction(action)) return true
+        return fail("Android refused the ${globalActionName(action)} action.")
+    }
+
+    private fun globalActionName(action: Int): String = when (action) {
+        GLOBAL_ACTION_BACK -> "back"
+        GLOBAL_ACTION_HOME -> "home"
+        GLOBAL_ACTION_RECENTS -> "recents"
+        GLOBAL_ACTION_NOTIFICATIONS -> "notifications"
+        GLOBAL_ACTION_QUICK_SETTINGS -> "quick settings"
+        else -> "global ($action)"
     }
 
     /** performAction on a node, counted as an action on the screen. */
     private fun act(node: AccessibilityNodeInfo, action: Int, args: Bundle? = null): Boolean {
         noteAction()
-        return if (args == null) node.performAction(action) else node.performAction(action, args)
+        val done = if (args == null) node.performAction(action) else node.performAction(action, args)
+        if (done) return true
+        val what = when (action) {
+            AccessibilityNodeInfo.ACTION_CLICK -> "a click"
+            AccessibilityNodeInfo.ACTION_SET_TEXT -> "new text"
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> "a scroll"
+            else -> "the action"
+        }
+        val where = node.className?.toString()?.substringAfterLast('.') ?: "node"
+        return fail("The app refused $what on that $where${if (node.isEnabled) "" else " (it is disabled)"}.")
     }
 
     private fun dispatchGestureInternal(gesture: GestureDescription, duration: Long, async: Boolean = false): Boolean {
         noteAction()
         if (async) {
-            return dispatchGesture(gesture, null, null)
+            return dispatchGesture(gesture, null, null) ||
+                fail("Android refused the gesture. The service may have lost its gesture permission; turn Claw Companion's accessibility off and on.")
         }
         var dispatched = false
         val latch = CountDownLatch(1)
@@ -619,8 +748,10 @@ class ClawAccessibilityService : AccessibilityService() {
                 latch.countDown()
             }
         }, null)
-        if (!accepted) return false
-        latch.await(waitTimeout, TimeUnit.MILLISECONDS)
-        return dispatched
+        if (!accepted) return fail("Android refused the gesture. The service may have lost its gesture permission; turn Claw Companion's accessibility off and on.")
+        if (!latch.await(waitTimeout, TimeUnit.MILLISECONDS)) {
+            return fail("The gesture did not finish within $waitTimeout ms.")
+        }
+        return dispatched || fail("The gesture was cancelled before it finished (another touch or gesture got in the way).")
     }
 }

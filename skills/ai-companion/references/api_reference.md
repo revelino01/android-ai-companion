@@ -122,7 +122,7 @@ Search for visible nodes by identifier or text.
   ```
 
 ### `POST /ui/click`
-Directly triggers an accessibility click action on a matched node (or taps screen coordinates).
+Clicks a node by `viewId` or `text` (or taps screen coordinates).
 - **Request Body**:
   ```json
   { "viewId": "com.example.app:id/send_btn" }
@@ -131,10 +131,15 @@ Directly triggers an accessibility click action on a matched node (or taps scree
   // or
   { "x": 540, "y": 1200 }
   ```
+- By `text` or `viewId` it clicks like a person would. It picks a match the user can see over a hidden one, an exact text match over a partial one, and then clicks that match's nearest clickable ancestor, so a label inside a row clicks the row. A visible match with nothing clickable above it is tapped at its center.
+- **Response**: `data` says what happened: `"method"` (`node` or `tap`), `"matches"` (how many nodes matched), `"matched"` (the node whose text matched) and `"clicked"` (the node that got the click), each with `text`, `className`, `viewId` and `bounds`. A tap gives `"tapped": [x, y]` in place of `"clicked"`.
+- **Failure**: `success: false` with an `error` that says why, for example `Nothing on screen matches "Send".`, `2 nodes match "Send", but none is on screen. Scroll to it first.` or `The app refused a click on that Button (it is disabled).`
 
 ---
 
 ## 3. Gestures & Input
+
+When a gesture, key or typing action does not happen, the answer is still HTTP 200 with `success: false`, and `error` says why: for example the coordinates are negative, Android refused the gesture, the gesture was cancelled by another touch, no text field has focus, or Android refused the key. `/batch` steps carry the same reasons.
 
 ### `POST /tap`
 Simulates a touch tap at screen coordinates.
@@ -184,7 +189,7 @@ Presses hardware or standard navigation actions.
   ```
 - **Allowed Keys**:
   `"back"`, `"home"`, `"recents"`, `"notifications"`, `"quick_settings"`, `"power"`, `"enter"`
-  - `enter` presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+; returns `success: false` when no field has focus.
+  - `enter` presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+; returns `success: false` with a reason when no field has focus or the field has no action key.
 
 ### `POST /type`
 Enters text into an active input field or specific viewId.
@@ -195,6 +200,7 @@ Enters text into an active input field or specific viewId.
     "viewId": "com.example:id/input" // optional
   }
   ```
+- **Response**: `data.method` is `node` (by `viewId`), `focused` (into the focused field) or `clipboard`. With no focused field the text is copied to the clipboard instead, and `data.note` says so; nothing was typed on screen.
 
 ---
 
