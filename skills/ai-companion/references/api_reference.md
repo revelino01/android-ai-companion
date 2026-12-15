@@ -75,6 +75,7 @@ Dumps the current screen accessibility hierarchy tree.
   - `prune` (bool, default `false`): With `filter=all`, if `true`, strips empty structural container nodes without text/actions to drastically reduce payload size. Ignored with `filter=interactive`.
 - **Error** (no or bad `filter`): `400` `{"success": false, "error": "Missing or invalid \"filter\". Choose one: filter=all (...) or filter=interactive (...)."}`
 - **Response**: `data` is the root node, with `treeId` added to it (`u1`, `u2`, ...). `treeId` names this read; every node has an `id`, its number in this read. Use both with `POST /ui/set`. Only the latest read is kept, so ids from an older `treeId` are refused.
+- **App on screen**: `data.app` names the foreground app: `{"package": "com.whatsapp", "label": "WhatsApp", "windowTitle": "...", "keyboardOpen": true}`. `label` and `windowTitle` are `null` when Android does not give them.
 - **Node Structure**:
   ```json
   {
@@ -239,6 +240,7 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
   {
     "success": true,
     "data": {
+      "app": { "package": "com.google.android.apps.nexuslauncher", "label": "Pixel Launcher", "windowTitle": null, "keyboardOpen": false },
       "parseId": "p41",
       "width": 1080,
       "height": 2400,
@@ -254,7 +256,7 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
   - `bounds` / `center` are device pixels, ready for `/tap`.
   - `type` is `text` (OCR line) or `icon` (detected control). `text` is the OCR content inside it, or empty.
 - **Query Parameters**:
-  - `format` (`json` | `lines`, default `json`): `lines` returns compact `text/plain`, one element per line. The first line is the parseId, screen size and parse time:
+  - `format` (`json` | `lines`, default `json`): `lines` returns compact `text/plain`, one element per line. The first line is the parseId, screen size and parse time (the foreground app's package is in the `X-App-Package` header):
     ```
     p41 1080x2400 2100ms
     0 text "Fri, Dec 11" @232,259

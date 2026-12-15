@@ -211,7 +211,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             UiTreeFilter.Mode.INTERACTIVE -> UiTreeFilter.interactiveOnly(service.dumpUiMap(maxDepth, false, nodes))
         }
         val treeId = uiTreeStore.store(nodes)
-        val data = linkedMapOf<String, Any?>("treeId" to treeId)
+        val data = linkedMapOf<String, Any?>("treeId" to treeId, "app" to service.foreground())
         data.putAll(treeMap)
         return json(ApiResponse(true, data))
     }
@@ -584,6 +584,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             is ParseRun.Err -> return errorResponse(r.code, r.message)
         }
 
+        val app = ClawAccessibilityService.instance?.foreground()
         if (format == "lines") {
             return newFixedLengthResponse(
                 Response.Status.OK,
@@ -591,10 +592,13 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 ParseStore.formatLines(snapshot)
             ).apply {
                 addHeader("Access-Control-Allow-Origin", "*")
+                (app?.get("package") as? String)?.let { addHeader("X-App-Package", it) }
             }
         }
 
-        return json(ApiResponse(true, parseJson(snapshot)))
+        val data = linkedMapOf<String, Any?>("app" to app)
+        data.putAll(parseJson(snapshot))
+        return json(ApiResponse(true, data))
     }
 
     private sealed class ParseRun {

@@ -89,6 +89,35 @@ class ClawAccessibilityService : AccessibilityService() {
         return pkg
     }
 
+    /**
+     * The app on screen: package, app name, its window title when Android gives one, and
+     * whether the keyboard is open. For the top of GET /ui and GET /parse.
+     */
+    fun foreground(): Map<String, Any?> {
+        val pkg = activePackage()
+        var title: String? = null
+        var keyboard = false
+        try {
+            for (w in windows) {
+                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) keyboard = true
+                if (w.isActive && w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    title = w.title?.toString()?.takeIf { it.isNotBlank() }
+                }
+            }
+        } catch (_: Exception) {}
+        val label = pkg?.let {
+            try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(it, 0)).toString()
+            } catch (_: Exception) { null }
+        }
+        return linkedMapOf(
+            "package" to pkg,
+            "label" to label,
+            "windowTitle" to title,
+            "keyboardOpen" to keyboard
+        )
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Event processing handled on demand via UI queries
     }
