@@ -502,10 +502,19 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val scale = params["scale"]?.toFloatOrNull()?.coerceIn(0.1f, 1.0f)
         var reqWidth = params["width"]?.toIntOrNull()?.takeIf { it > 0 }
         var reqHeight = params["height"]?.toIntOrNull()?.takeIf { it > 0 }
+        val screen = ScreenCaptureManager.getScreenMetrics(context)
+        val region = when (val r = ScreenshotRegion.parse(params["region"], screen.width, screen.height)) {
+            null -> null
+            is ScreenshotRegion.Parsed.Error -> return errorResponse(400, r.message)
+            is ScreenshotRegion.Parsed.Ok -> r.box
+        }
+        if (region != null) {
+            if (formatParam == "raw") return errorResponse(400, "region works with format=jpeg, png or webp, not raw.")
+            return regionScreenshot(region, screen.width, screen.height, formatParam, quality, scale, reqWidth, reqHeight)
+        }
         if (scale != null && reqWidth == null && reqHeight == null) {
-            val dims = ScreenCaptureManager.getScreenMetrics(context)
-            reqWidth = (dims.width * scale).toInt().coerceAtLeast(1)
-            reqHeight = (dims.height * scale).toInt().coerceAtLeast(1)
+            reqWidth = (screen.width * scale).toInt().coerceAtLeast(1)
+            reqHeight = (screen.height * scale).toInt().coerceAtLeast(1)
         }
 
         if (formatParam == "raw") {
@@ -542,19 +551,31 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             ?: ClawAccessibilityService.instance?.takeScreenshot()
             ?: return errorResponse(500, ScreenCaptureManager.lastError ?: "Capture failed")
 
-        val (compressFormat, mimeType) = when (formatParam) {
-            "png" -> Pair(Bitmap.CompressFormat.PNG, "image/png")
-            "webp" -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    Pair(Bitmap.CompressFormat.WEBP_LOSSY, "image/webp")
-                } else {
-                    @Suppress("DEPRECATION")
-                    Pair(Bitmap.CompressFormat.WEBP, "image/webp")
-                }
-            }
-            else -> Pair(Bitmap.CompressFormat.JPEG, "image/jpeg")
-        }
+        val (compressFormat, mimeType) = compressFormatFor(formatParam)
 
+        val full = UiVisibility.Box(0, 0, screen.width, screen.height)
+        return encodedImage(bitmap, compressFormat, mimeType, quality,
+            ScreenshotRegion.headers(full, bitmap.width, bitmap.height, screen.width, screen.height))
+    }
+
+    private fun compressFormatFor(formatParam: String): Pair<Bitmap.CompressFormat, String> = when (formatParam) {
+        "png" -> Pair(Bitmap.CompressFormat.PNG, "image/png")
+        "webp" -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Pair(Bitmap.CompressFormat.WEBP_LOSSY, "image/webp")
+            } else {
+                @Suppress("DEPRECATION")
+                Pair(Bitmap.CompressFormat.WEBP, "image/webp")
+            }
+        }
+        else -> Pair(Bitmap.CompressFormat.JPEG, "image/jpeg")
+    }
+
+    /** Compress, recycle [bitmap] and answer with the mapping headers. */
+    private fun encodedImage(
+        bitmap: Bitmap, compressFormat: Bitmap.CompressFormat, mimeType: String, quality: Int,
+        headers: Map<String, String>
+    ): Response {
         val stream = ByteArrayOutputStream()
         bitmap.compress(compressFormat, quality, stream)
         bitmap.recycle()
@@ -568,7 +589,26 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         ).apply {
             addHeader("Access-Control-Allow-Origin", "*")
             addHeader("Cache-Control", "no-cache")
+            headers.forEach { (k, v) -> addHeader(k, v) }
         }
+    }
+
+    /** GET /screenshot?region=l,t,r,b: capture at full size, crop, then size the crop. */
+    private fun regionScreenshot(
+        region: UiVisibility.Box, screenWidth: Int, screenHeight: Int,
+        formatParam: String, quality: Int, scale: Float?, width: Int?, height: Int?
+    ): Response {
+        val bitmap = ScreenCaptureManager.captureScreenshot(context, null, null)
+            ?: ClawAccessibilityService.instance?.takeScreenshot()
+            ?: return errorResponse(500, ScreenCaptureManager.lastError ?: "Capture failed")
+        val plan = ScreenshotRegion.plan(region, screenWidth, screenHeight, bitmap.width, bitmap.height, scale, width, height)
+        val crop = Bitmap.createBitmap(bitmap, plan.cropLeft, plan.cropTop, plan.cropWidth, plan.cropHeight)
+        val out = if (plan.outWidth == crop.width && plan.outHeight == crop.height) crop
+            else Bitmap.createScaledBitmap(crop, plan.outWidth, plan.outHeight, true).also { if (it !== crop) crop.recycle() }
+        if (out !== bitmap) bitmap.recycle()
+        val (compressFormat, mimeType) = compressFormatFor(formatParam)
+        return encodedImage(out, compressFormat, mimeType, quality,
+            ScreenshotRegion.headers(region, out.width, out.height, screenWidth, screenHeight))
     }
 
     private fun parseScreen(params: Map<String, String>): Response {

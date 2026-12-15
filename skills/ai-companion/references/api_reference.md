@@ -225,7 +225,9 @@ Captures screen pixels from the warm `MediaProjection` pipeline (GPU-side downsc
   - `quality`: `10` to `100` (default `80`; ignored for `png` and `raw`)
   - `width` / `height` (int, optional): Target capture dimensions (set one to preserve aspect ratio; clamped to native max dimension)
   - `scale` (float `0.1`–`1.0`, optional): Uniform downscale factor when `width` and `height` are omitted
+  - `region` (`left,top,right,bottom` in screen pixels, optional): crop to that part of the screen, at full detail. It is clipped to the screen. With a region, `width`, `height` and `scale` size the crop. Not with `format=raw`. A bad region answers `400` saying why.
 - **Response**: Binary image bytes with appropriate `Content-Type`. When `format=raw`, includes headers `X-Frame-Width`, `X-Frame-Height`, `X-Frame-Stride`, `X-Frame-Seq`, `X-Native-Width`, `X-Native-Height`.
+- **Mapping headers** (`jpeg`, `png`, `webp`): `X-Screen-Width`, `X-Screen-Height`, `X-Region` (the area shown, the whole screen without `region`), `X-Image-Width`, `X-Image-Height`, `X-Scale-X`, `X-Scale-Y`. A point `(ix, iy)` in the image is the screen point `x = regionLeft + ix * X-Scale-X`, `y = regionTop + iy * X-Scale-Y`, which is what `/tap` takes.
 
 ### `GET /screenshot/grant`
 Launches the companion app on-screen to trigger the Android MediaProjection consent prompt if screen capture permission is inactive.
