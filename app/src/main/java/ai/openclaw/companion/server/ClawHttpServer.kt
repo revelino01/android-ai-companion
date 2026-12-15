@@ -392,12 +392,13 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         if (!AccessSettings.current(context).isEscapeKey(key)) {
             AccessGate.appBlocked(context)?.let { return errorResponse(403, it) }
         }
-        val success = pressByName(service, key) ?: return errorResponse(400, "Unknown key: $key")
+        val success = pressByName(service, key, req.repeat ?: 1) ?: return errorResponse(400,
+            "Unknown key: $key. Use back, home, recents, notifications, quick_settings, power, enter, or an editing key: ${EditKeys.NAMES.joinToString(", ")}.")
         return done(success, mapOf("key" to key.lowercase()), "Android did not perform $key.")
     }
 
     /** Shared by /press and /batch. Returns null for an unknown key name. */
-    private fun pressByName(service: ClawAccessibilityService, key: String): Boolean? =
+    private fun pressByName(service: ClawAccessibilityService, key: String, repeat: Int = 1): Boolean? =
         when (key.lowercase()) {
             "back" -> service.pressBack()
             "home" -> service.pressHome()
@@ -406,7 +407,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             "quick_settings", "settings" -> service.pressQuickSettings()
             "power" -> service.pressPowerDialog()
             "enter" -> service.pressEnter()
-            else -> null
+            else -> EditKeys.resolve(key)?.let { service.pressEditKey(it, repeat) }
         }
 
     // ─── Text Input ────────────────────────────────────────────
@@ -418,6 +419,14 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val req = parseBody(session, TypeRequest::class.java) ?: return errorResponse(400, "Invalid request")
         val text = req.text ?: return errorResponse(400, "Missing text")
 
+        when (req.mode?.lowercase()) {
+            null, "replace" -> {}
+            "insert" -> {
+                if (req.viewId != null) return errorResponse(400, "mode insert types into the focused field; leave out viewId (click the field first).")
+                return done(service.insertText(text), mapOf("method" to "insert"))
+            }
+            else -> return errorResponse(400, "Unknown mode: ${req.mode} (use replace or insert)")
+        }
         val success = if (req.viewId != null) {
             service.setText(req.viewId, text)
         } else {

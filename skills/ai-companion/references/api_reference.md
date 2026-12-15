@@ -191,6 +191,10 @@ Presses hardware or standard navigation actions.
 - **Allowed Keys**:
   `"back"`, `"home"`, `"recents"`, `"notifications"`, `"quick_settings"`, `"power"`, `"enter"`
   - `enter` presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+; returns `success: false` with a reason when no field has focus or the field has no action key.
+- **Editing keys** (Android 13+, into the focused text field): `"backspace"`, `"delete"` (forward), `"left"`, `"right"`, `"up"`, `"down"`, `"tab"`, `"move_home"`, `"move_end"`, `"escape"`, `"space"`, `"select_all"`, `"cut"`, `"copy"`, `"paste"`. Aliases such as `"ctrl+a"`, `"del"` and `"arrow_left"` work too. Add `"repeat": 5` to press one several times (at most 200). They are real key events, so apps that react to keys (chat boxes, search fields, autocomplete) see them as typing. On older Android, or with no focused field, the answer is `success: false` with a reason.
+  ```json
+  { "key": "backspace", "repeat": 3 }
+  ```
 
 ### `POST /type`
 Enters text into an active input field or specific viewId.
@@ -201,6 +205,7 @@ Enters text into an active input field or specific viewId.
     "viewId": "com.example:id/input" // optional
   }
   ```
+- `"mode": "insert"` (Android 13+) types at the cursor of the focused field and keeps the text that is there; leave out `viewId`. The default, `"replace"`, sets the whole text.
 - **Response**: `data.method` is `node` (by `viewId`), `focused` (into the focused field) or `clipboard`. With no focused field the text is copied to the clipboard instead, and `data.note` says so; nothing was typed on screen.
 
 ---

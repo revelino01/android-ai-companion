@@ -147,10 +147,14 @@ def main():
     type_parser.add_argument("text", help="Text to input")
     type_parser.add_argument("view_id_pos", nargs="?", default=None, metavar="viewId", help="Optional target viewId")
     type_parser.add_argument("--id", dest="view_id", help="Optional target viewId")
+    type_parser.add_argument("--insert", action="store_true", help="Type at the cursor of the focused field and keep its text (Android 13+)")
 
     # press
     press_parser = subparsers.add_parser("press", help="Press a navigation or hardware key")
-    press_parser.add_argument("key", choices=["back", "home", "recents", "power", "notifications", "quick_settings", "enter"])
+    press_parser.add_argument("key", help="back, home, recents, power, notifications, quick_settings, enter, or an editing key "
+                              "(Android 13+): backspace, delete, left, right, up, down, tab, move_home, move_end, escape, "
+                              "space, select_all, cut, copy, paste")
+    press_parser.add_argument("--repeat", type=int, default=1, help="Press an editing key this many times (default 1, at most 200)")
 
     # launch
     launch_parser = subparsers.add_parser("launch", help="Launch an app package or deep-link URI")
@@ -298,11 +302,16 @@ def main():
         view_id = args.view_id or args.view_id_pos
         if view_id:
             data["viewId"] = view_id
+        if args.insert:
+            data["mode"] = "insert"
         res = make_request(base_url, "/type", method="POST", data=data)
         print(json.dumps(res, indent=2))
 
     elif args.command == "press":
-        res = make_request(base_url, "/press", method="POST", data={"key": args.key})
+        data = {"key": args.key}
+        if args.repeat != 1:
+            data["repeat"] = args.repeat
+        res = make_request(base_url, "/press", method="POST", data=data)
         print(json.dumps(res, indent=2))
 
     elif args.command == "launch":

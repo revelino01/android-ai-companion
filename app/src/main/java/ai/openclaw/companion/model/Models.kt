@@ -30,9 +30,11 @@ data class TapRequest(val x: Int, val y: Int, val duration: Long? = null, val as
 
 data class SwipeRequest(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val duration: Long? = null, val async: Boolean? = null)
 
-data class TypeRequest(val text: String? = null, val viewId: String? = null)
+/** mode: "replace" (default) sets the whole text; "insert" types at the cursor and keeps the rest (Android 13+). */
+data class TypeRequest(val text: String? = null, val viewId: String? = null, val mode: String? = null)
 
-data class PressRequest(val key: String? = null)  // back, home, recents, notifications, quick_settings, power
+/** key: back, home, recents, notifications, quick_settings, power, enter, or an editing key (EditKeys); repeat for editing keys. */
+data class PressRequest(val key: String? = null, val repeat: Int? = null)
 
 data class ScrollRequest(val viewId: String? = null, val direction: String? = "down")
 

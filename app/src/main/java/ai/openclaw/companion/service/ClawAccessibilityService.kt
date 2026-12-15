@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.openclaw.companion.model.TreeNode
 import ai.openclaw.companion.server.ClickTarget
+import ai.openclaw.companion.server.EditKeys
 import ai.openclaw.companion.server.UiVisibility
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -312,7 +313,9 @@ class ClawAccessibilityService : AccessibilityService() {
         if (!ok) return SetNodeTextResult.Failed
         try { node.refresh() } catch (_: Exception) {}
         val password = node.isPassword
-        return SetNodeTextResult.Done(if (password) null else node.text?.toString(), password)
+        // An emptied field may report its hint as its text; read it as empty.
+        val now = if (node.isShowingHintText) "" else node.text?.toString()
+        return SetNodeTextResult.Done(if (password) null else now, password)
     }
 
     fun dumpUiTree(): TreeNode {
@@ -718,6 +721,84 @@ class ClawAccessibilityService : AccessibilityService() {
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail(NO_FOCUS)
         if (act(focused, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
         return fail("The focused field has no enter action (it may be a single-line field with no search or send key).")
+    }
+
+    /**
+     * An editing key (backspace, arrows, select all, ...) in the focused text field, [repeat]
+     * times. Uses the accessibility input method, so Android 13 or newer.
+     */
+    fun pressEditKey(key: EditKeys.Key, repeat: Int = 1): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return fail("Editing keys like ${key.name.lowercase()} need Android 13 or newer.")
+        }
+        val ic = editorConnection() ?: return false
+        val times = repeat.coerceIn(1, EditKeys.MAX_REPEAT)
+        noteAction()
+        return try {
+            for (i in 0 until times) {
+                if (key in EditKeys.MENU_KEYS) {
+                    ic.performContextMenuAction(menuId(key))
+                } else {
+                    val code = keyCode(key)
+                    val now = android.os.SystemClock.uptimeMillis()
+                    ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, code, 0))
+                    ic.sendKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, code, 0))
+                }
+            }
+            true
+        } catch (e: Exception) {
+            fail("The text field did not take ${key.name.lowercase()}: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /** Type [text] at the cursor of the focused field, keeping what is there (Android 13+). */
+    fun insertText(text: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return fail("mode insert needs Android 13 or newer. Use mode replace with the whole text.")
+        }
+        val ic = editorConnection() ?: return false
+        noteAction()
+        return try {
+            ic.commitText(text, 1, null)
+            true
+        } catch (e: Exception) {
+            fail("The text field did not take the text: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
+    private fun editorConnection(): android.accessibilityservice.InputMethod.AccessibilityInputConnection? {
+        val ime = inputMethod ?: run {
+            fail("Android has not connected Claw Companion's text input. Turn its accessibility service off and on, then try again.")
+            return null
+        }
+        val ic = ime.currentInputConnection
+        if (ic == null || !ime.currentInputStarted) {
+            fail(NO_FOCUS)
+            return null
+        }
+        return ic
+    }
+
+    private fun menuId(key: EditKeys.Key): Int = when (key) {
+        EditKeys.Key.SELECT_ALL -> android.R.id.selectAll
+        EditKeys.Key.CUT -> android.R.id.cut
+        EditKeys.Key.COPY -> android.R.id.copy
+        else -> android.R.id.paste
+    }
+
+    private fun keyCode(key: EditKeys.Key): Int = when (key) {
+        EditKeys.Key.BACKSPACE -> android.view.KeyEvent.KEYCODE_DEL
+        EditKeys.Key.DELETE -> android.view.KeyEvent.KEYCODE_FORWARD_DEL
+        EditKeys.Key.LEFT -> android.view.KeyEvent.KEYCODE_DPAD_LEFT
+        EditKeys.Key.RIGHT -> android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        EditKeys.Key.UP -> android.view.KeyEvent.KEYCODE_DPAD_UP
+        EditKeys.Key.DOWN -> android.view.KeyEvent.KEYCODE_DPAD_DOWN
+        EditKeys.Key.TAB -> android.view.KeyEvent.KEYCODE_TAB
+        EditKeys.Key.MOVE_HOME -> android.view.KeyEvent.KEYCODE_MOVE_HOME
+        EditKeys.Key.MOVE_END -> android.view.KeyEvent.KEYCODE_MOVE_END
+        EditKeys.Key.ESCAPE -> android.view.KeyEvent.KEYCODE_ESCAPE
+        else -> android.view.KeyEvent.KEYCODE_SPACE
     }
 
     fun pressPowerDialog(): Boolean {

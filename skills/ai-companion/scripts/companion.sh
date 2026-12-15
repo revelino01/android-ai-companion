@@ -142,7 +142,7 @@ case "$CMD" in
         ;;
     press)
         if [ -z "$1" ]; then
-            echo "Usage: companion.sh press <back|home|recents|power|notifications|quick_settings|enter>"
+            echo "Usage: companion.sh press <back|home|recents|power|notifications|quick_settings|enter|backspace|delete|left|right|select_all|...>"
             exit 1
         fi
         curl -s -X POST "${BASE_URL}/press" \

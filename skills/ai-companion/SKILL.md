@@ -45,7 +45,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `swipe` | `<x1> <y1> <x2> <y2> [--duration 300]` | Drag from `(x1, y1)` to `(x2, y2)` |
 | `scroll` | `<up\|down\|left\|right> [--id <viewId>]` | Scroll screen or target container; `down` shows what is below |
 | `type` | `<text> [--id <viewId>]` | Enter text into currently focused input or target `viewId` |
-| `press` | `<back\|home\|recents\|power\|notifications\|quick_settings\|enter>` | Trigger system navigation or hardware action |
+| `press` | `<back\|home\|recents\|power\|notifications\|quick_settings\|enter\|backspace\|delete\|left\|right\|select_all\|...> [--repeat N]` | System navigation, or an editing key in the focused field (Android 13+) |
 | `launch` | `<package_or_uri> [--package pkg] [--uri uri] [--action act]` | Launch an app by package name or open a deep-link URI |
 | `packages` | `[query] [--query <q>] [--limit 100] [--offset 0] [--launchable]` | List or search installed apps, a page at a time; the answer has `total` and `nextOffset` |
 | `screenshot` | `[output.jpg] [--format jpeg\|png\|webp] [--quality 80]` | Capture screen pixels to a file |
@@ -128,7 +128,13 @@ companion ui-set u7 4 "My Message"  # sets the text directly
    companion type "My Message"
    ```
    If the answer has `"method": "clipboard"`, no field had focus and nothing was typed: tap the field and try again.
-3. Hide keyboard if necessary:
+3. Fix a typo or add to a field without retyping it (Android 13+):
+   ```bash
+   companion press backspace --repeat 3
+   companion type " and more" --insert
+   companion press select_all
+   ```
+4. Hide keyboard if necessary:
    ```bash
    companion press back
    ```
