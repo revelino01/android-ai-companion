@@ -22,10 +22,20 @@ Returns runtime status, active ports (HTTP + parallel binary servers), and subsy
       "captureGranted": true,
       "captureWarm": false,
       "parse": true,
+      "appLimits": "off",
       "uptime": 42
     }
   }
   ```
+
+`appLimits` is the App access mode set in the app: `off`, `block` or `allow` (see below).
+
+### App access limits (set on the phone)
+There is no token. Instead, the person sets limits on Claw Companion's **App access** screen, and every port obeys them at once:
+- **Apps**: no limits (default), block the ticked apps, or only allow the ticked apps. While an app is off limits, routes that see or control it answer `403` with a message naming the app: `/ui`, `/ui/find`, `/ui/click`, `/ui/set`, `/tap`, `/swipe`, `/longpress`, `/scroll`, `/type`, `/screenshot`, `/parse`, `/parse/tap`, `/press` (except `back`, `home`, `recents`), and each `/batch` step (that step gets `"status": 403`). `/intent` answers `403` when the app it would open is off limits. The frame port answers status `4` (BLOCKED) with no pixels, and the input port answers status `4` for touches and non-escape keys.
+- While app limits are on, Claw Companion's own screens are always off limits, so the API can't change these settings.
+- **Phone data**: switches for read SMS, send SMS, contacts, call log, notifications, clipboard and settings changes (`POST`/`DELETE /settings/...`). All on by default; a route that is switched off answers `403`.
+- `back`, `home` and `recents` always work, so you can leave a blocked app. On a 403, go home or open an allowed app; don't retry.
 
 ### `GET /device`
 Returns hardware metrics, resolution, and SDK level.
@@ -354,7 +364,7 @@ For high-FPS loops (e.g., from Termux), the companion runs two separate loopback
 Every response begins with a fixed **36-byte** header (`!BBHHHHHIIQQ`):
 `status:u8, format:u8, width:u16, height:u16, nativeWidth:u16, nativeHeight:u16, flags:u16, rowStride:u32, payloadLen:u32, seq:u64, timestampNs:u64`
 followed by `payloadLen` raw `RGBA_8888` bytes (`0` when `status != 0`).
-- `status`: `0` = OK, `1` = UNCHANGED, `2` = NOT_GRANTED, `3` = ERROR
+- `status`: `0` = OK, `1` = UNCHANGED, `2` = NOT_GRANTED, `3` = ERROR, `4` = BLOCKED (the app on screen is off limits in App access; while pushing, this repeats every 500 ms until an allowed app is on screen)
 - `flags`: bit 0 = `granted`, bit 1 = `warm`
 
 | Opcode | Name | Request Payload |
@@ -368,7 +378,7 @@ followed by `payloadLen` raw `RGBA_8888` bytes (`0` when `status != 0`).
 | `0x07` | `STOP_PUSH` | *(none)* — exits push loop |
 
 ### Input Control Server (`127.0.0.1:18792`)
-Commands take `flags:u8` (`0x01` = `FLAG_ASYNC`, `0x02` = `FLAG_NO_ACK`). Unless `FLAG_NO_ACK` is set, responds with 2 bytes `[opcode:u8, status:u8]` (`0` = OK, `1` = FAILED, `2` = NO_ACCESSIBILITY, `3` = BAD_CMD).
+Commands take `flags:u8` (`0x01` = `FLAG_ASYNC`, `0x02` = `FLAG_NO_ACK`). Unless `FLAG_NO_ACK` is set, responds with 2 bytes `[opcode:u8, status:u8]` (`0` = OK, `1` = FAILED, `2` = NO_ACCESSIBILITY, `3` = BAD_CMD, `4` = BLOCKED: the app on screen is off limits in App access; back, home and recents keys still work).
 
 | Opcode | Name | Request Payload |
 | :--- | :--- | :--- |

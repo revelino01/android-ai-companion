@@ -42,6 +42,13 @@
             </intent-filter>
         </activity>
 
+        <!-- App access: which apps and phone data the API may reach -->
+        <activity
+            android:name=".AppAccessActivity"
+            android:exported="false"
+            android:label="App access"
+            android:theme="@style/Theme.ClawCompanion" />
+
         <!-- Foreground Service (keeps HTTP server alive) -->
         <service
             android:name=".service.ClawForegroundService"

@@ -2,6 +2,7 @@ package ai.openclaw.companion.server
 
 import android.content.Context
 import android.os.Process
+import ai.openclaw.companion.access.AccessGate
 import ai.openclaw.companion.service.ScreenCaptureManager
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -50,6 +51,9 @@ class FrameStreamServer(
         const val STATUS_UNCHANGED = 1
         const val STATUS_NOT_GRANTED = 2
         const val STATUS_ERROR = 3
+        /** The app on screen is off limits in Claw Companion's App access settings; no pixels sent. */
+        const val STATUS_BLOCKED = 4
+        private const val ACCESS_CHECK_MAX_AGE_MS = 250L
 
         // Pixel format
         const val FORMAT_RGBA_8888 = 0
@@ -112,6 +116,8 @@ class FrameStreamServer(
         acceptThread = null
     }
 
+    private fun isBlocked(): Boolean = AccessGate.appBlocked(context, ACCESS_CHECK_MAX_AGE_MS) != null
+
     private fun handleClientAsync(socket: Socket) {
         val id = clientIdCounter.incrementAndGet()
         activeClients.add(socket)
@@ -137,6 +143,11 @@ class FrameStreamServer(
                         OP_GET_FRAME -> {
                             val afterSeq = input.readLong()
                             val waitMs = input.readUnsignedShort().toLong()
+                            if (isBlocked()) {
+                                writeInfoHeader(out, hdrBytes, hdrBuf, STATUS_BLOCKED)
+                                out.flush()
+                                continue
+                            }
                             val res = ScreenCaptureManager.acquireFrame(
                                 context = context,
                                 afterSeq = afterSeq,
@@ -152,6 +163,11 @@ class FrameStreamServer(
                             val ry = input.readUnsignedShort()
                             val rw = input.readUnsignedShort()
                             val rh = input.readUnsignedShort()
+                            if (isBlocked()) {
+                                writeInfoHeader(out, hdrBytes, hdrBuf, STATUS_BLOCKED)
+                                out.flush()
+                                continue
+                            }
 
                             val res = ScreenCaptureManager.acquireFrame(
                                 context = context,
@@ -243,6 +259,14 @@ class FrameStreamServer(
                                         }
                                     }
 
+                                    if (isBlocked()) {
+                                        // Tell the client once per frame interval and keep waiting for an allowed app.
+                                        writeInfoHeader(out, hdrBytes, hdrBuf, STATUS_BLOCKED)
+                                        out.flush()
+                                        lastSendNs = System.nanoTime()
+                                        try { Thread.sleep(500L) } catch (_: InterruptedException) { break }
+                                        continue
+                                    }
                                     val res = ScreenCaptureManager.acquireFrame(
                                         context = context,
                                         afterSeq = lastSeq,

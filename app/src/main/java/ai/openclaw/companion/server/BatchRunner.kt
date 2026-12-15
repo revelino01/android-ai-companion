@@ -41,6 +41,11 @@ class BatchRunner(private val device: Device) {
         fun parse(): ParseOutcome
         /** Look up an element of a parse the client made earlier (GET /parse). */
         fun resolve(parseId: String, id: Int): Resolved
+        /**
+         * App access limits: an error message when [step] may not run on the app now on
+         * screen, or null. [step] is null for the closing parse. Waits are never checked.
+         */
+        fun blockedFor(step: Step?): String? = null
     }
 
     sealed class ParseOutcome {
@@ -185,6 +190,15 @@ class BatchRunner(private val device: Device) {
         for ((i, step) in plan.steps.withIndex()) {
             val out = linkedMapOf<String, Any?>("step" to i, "op" to step.op)
             var ok = true
+            val blocked = if (step is Step.Wait) null else device.blockedFor(step)
+            if (blocked != null) {
+                out["status"] = 403
+                out["error"] = blocked
+                out["ok"] = false
+                results.add(out)
+                failure = "Step $i (${step.op}) failed: $blocked"
+                break
+            }
             when (step) {
                 is Step.TapAt -> {
                     out["x"] = step.x; out["y"] = step.y
@@ -257,6 +271,12 @@ class BatchRunner(private val device: Device) {
 
         if (plan.finalParse) {
             if (lastChangedScreen) device.sleep(SETTLE_MS)
+            val blocked = device.blockedFor(null)
+            if (blocked != null) {
+                data["parse"] = null
+                data["parseError"] = blocked
+                return Result(failure == null, data, failure)
+            }
             when (val p = device.parse()) {
                 is ParseOutcome.Ok -> data["parse"] = p.payload
                 is ParseOutcome.Failed -> { data["parse"] = null; data["parseError"] = p.message }

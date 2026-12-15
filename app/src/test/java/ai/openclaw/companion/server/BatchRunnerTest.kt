@@ -15,8 +15,12 @@ class BatchRunnerTest {
     private class FakeDevice(
         override val parseAvailable: Boolean = true,
         val tapOk: Boolean = true,
-        val typeOk: Boolean = true
+        val typeOk: Boolean = true,
+        /** App access: block every step except "press back". */
+        val blockApp: Boolean = false
     ) : BatchRunner.Device {
+        override fun blockedFor(step: BatchRunner.Step?): String? =
+            if (!blockApp || (step is BatchRunner.Step.Press && step.key == "back")) null else "Bank is blocked"
         val log = mutableListOf<String>()
         var parses = 0
         override fun tap(x: Int, y: Int): Boolean { log += "tap $x,$y"; return tapOk }
@@ -170,5 +174,22 @@ class BatchRunnerTest {
         assertTrue(r.success)
         assertNull(r.data["parse"])
         assertEquals(listOf("press back"), dev.log)
+    }
+
+    @Test
+    fun blockedAppStopsTheBatchBeforeTheStepRuns() {
+        val dev = FakeDevice(blockApp = true)
+        val r = BatchRunner(dev).let { it.run(it.plan(steps(mapOf("press" to "back"), mapOf("tap" to mapOf("x" to 1, "y" to 2))))) }
+        assertFalse(r.success)
+        assertEquals(listOf("press back", "sleep 300"), dev.log)  // settle, then the closing parse is checked
+        @Suppress("UNCHECKED_CAST")
+        val stepsOut = r.data["steps"] as List<Map<String, Any?>>
+        assertEquals(403, stepsOut[1]["status"])
+        assertEquals("Bank is blocked", stepsOut[1]["error"])
+        assertEquals(1, r.data["failedStep"])
+        // The closing parse is refused too, without reading the screen.
+        assertNull(r.data["parse"])
+        assertEquals("Bank is blocked", r.data["parseError"])
+        assertEquals(0, dev.parses)
     }
 }

@@ -14,6 +14,8 @@ import android.widget.TextView
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import ai.openclaw.companion.access.AccessPolicy
+import ai.openclaw.companion.access.AccessSettings
 import ai.openclaw.companion.service.ClawAccessibilityService
 import ai.openclaw.companion.service.ClawForegroundService
 import ai.openclaw.companion.service.ClawNotificationListener
@@ -66,6 +68,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<Button>(R.id.openAppAccessBtn).setOnClickListener {
+            startActivity(Intent(this, AppAccessActivity::class.java))
+        }
+
         // Request runtime permissions
         requestRuntimePermissions()
 
@@ -89,6 +95,7 @@ class MainActivity : AppCompatActivity() {
         }
         updatePermissionStatuses()
         updateServiceStatus()
+        updateAppAccessStatus()
 
         // Check if launched from /screenshot/grant
         if (intent?.getBooleanExtra("request_media_projection", false) == true) {
@@ -154,6 +161,17 @@ class MainActivity : AppCompatActivity() {
         updateBadge(accessibilityBadge, hasAccessibility)
         updateBadge(notificationBadge, hasNotification)
         updateBadge(overlayBadge, hasOverlay)
+    }
+
+    private fun updateAppAccessStatus() {
+        val p = AccessSettings.current(this)
+        val apps = when (p.mode) {
+            AccessPolicy.AppMode.OFF -> "No app limits"
+            AccessPolicy.AppMode.BLOCK -> "${p.packages.size} app(s) blocked"
+            AccessPolicy.AppMode.ALLOW -> "Only ${p.packages.size} app(s) allowed"
+        }
+        val data = if (p.featuresOff.isEmpty()) "" else " • ${p.featuresOff.size} data type(s) off"
+        findViewById<TextView>(R.id.appAccessStatus).text = apps + data
     }
 
     private fun updateBadge(badge: TextView, granted: Boolean) {

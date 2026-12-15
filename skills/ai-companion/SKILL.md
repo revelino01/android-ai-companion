@@ -76,6 +76,8 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 
 ---
 
+**403 means the person has put that app or data off limits** on Claw Companion's App access screen. Don't retry or look for a way around it: press `home` (back, home and recents always work), use an allowed app, or tell the person what was blocked.
+
 ## 4. Standard Automation Workflows
 
 ### Flow 1: Find Installed App & Launch (Package or Deep Link)

@@ -42,6 +42,8 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/settings/global` | GET/POST/DELETE | Global settings — requires `WRITE_SECURE_SETTINGS` via ADB |
 | `/stop` | POST | Stop foreground service remotely |
 
+**App access** (in the app): block chosen apps or allow only chosen apps, and switch off SMS, contacts, call log, notifications, clipboard or settings changes. Every port obeys it at once and answers `403` (or status `4` on the binary ports) for anything off limits. Back, home and recents always work. While app limits are on, the API can't use Claw Companion's own screens.
+
 ## Setup
 
 1. Install one APK from [Releases](https://github.com/revelino01/claw-companion/releases): `ai-companion-vX.Y.Z.apk` (small, any CPU), or `ai-companion-vX.Y.Z-parse.apk` if you want `/parse` (64-bit ARM). Switching between them may need an uninstall first.

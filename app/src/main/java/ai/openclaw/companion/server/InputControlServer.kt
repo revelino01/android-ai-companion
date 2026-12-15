@@ -1,6 +1,8 @@
 package ai.openclaw.companion.server
 
 import android.os.Process
+import ai.openclaw.companion.ClawApp
+import ai.openclaw.companion.access.AccessGate
 import ai.openclaw.companion.service.ClawAccessibilityService
 import java.io.BufferedInputStream
 import java.io.DataInputStream
@@ -56,6 +58,11 @@ class InputControlServer(private val port: Int) {
         const val STATUS_FAILED = 1
         const val STATUS_NO_ACCESSIBILITY = 2
         const val STATUS_BAD_CMD = 3
+        /** The app on screen is off limits in Claw Companion's App access settings. */
+        const val STATUS_BLOCKED = 4
+
+        /** How long a look at the active app is reused, so game loops don't pay for it on every touch. */
+        private const val ACCESS_CHECK_MAX_AGE_MS = 250L
     }
 
     private val running = AtomicBoolean(false)
@@ -108,6 +115,11 @@ class InputControlServer(private val port: Int) {
         acceptThread = null
     }
 
+    private fun isBlocked(): Boolean {
+        val ctx = ClawApp.instance ?: return false
+        return AccessGate.appBlocked(ctx, ACCESS_CHECK_MAX_AGE_MS) != null
+    }
+
     private fun handleClientAsync(socket: Socket) {
         val id = clientIdCounter.incrementAndGet()
         activeClients.add(socket)
@@ -135,6 +147,8 @@ class InputControlServer(private val port: Int) {
                     }
 
                     val service = ClawAccessibilityService.instance
+                    // App access limits; keys are checked in OP_KEY, where back/home/recents always work.
+                    val blocked = op != OP_KEY && isBlocked()
                     var noAck = false
                     val status: Int = when (op) {
                         OP_TAP -> {
@@ -145,6 +159,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.tap(x, y, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -158,6 +173,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.swipe(x1, y1, x2, y2, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -169,6 +185,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.longPress(x, y, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -185,6 +202,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.multiTap(points, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -196,6 +214,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.touchDown(x, y, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -207,6 +226,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.touchMove(x, y, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -218,6 +238,7 @@ class InputControlServer(private val port: Int) {
                             noAck = (flags and FLAG_NO_ACK) != 0
                             val async = (flags and FLAG_ASYNC) != 0
                             if (service == null) STATUS_NO_ACCESSIBILITY
+                            else if (blocked) STATUS_BLOCKED
                             else if (service.touchUp(x, y, dur, async)) STATUS_OK else STATUS_FAILED
                         }
 
@@ -225,8 +246,11 @@ class InputControlServer(private val port: Int) {
                             val flags = input.readUnsignedByte()
                             val keyCode = input.readUnsignedByte()
                             noAck = (flags and FLAG_NO_ACK) != 0
+                            val escape = keyCode == KEY_BACK || keyCode == KEY_HOME || keyCode == KEY_RECENTS
                             if (service == null) {
                                 STATUS_NO_ACCESSIBILITY
+                            } else if (!escape && isBlocked()) {
+                                STATUS_BLOCKED
                             } else {
                                 val ok = when (keyCode) {
                                     KEY_BACK -> service.pressBack()

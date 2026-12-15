@@ -13,6 +13,9 @@ import android.provider.ContactsContract
 import android.provider.Settings
 import android.provider.Telephony
 import android.view.accessibility.AccessibilityNodeInfo
+import ai.openclaw.companion.access.AccessGate
+import ai.openclaw.companion.access.AccessPolicy
+import ai.openclaw.companion.access.AccessSettings
 import ai.openclaw.companion.model.*
 import ai.openclaw.companion.parse.ParseStore
 import ai.openclaw.companion.parse.ScreenParser
@@ -38,6 +41,13 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
     companion object {
         private const val MAX_BODY_BYTES = 4 * 1024 * 1024
+
+        /** Routes that see or control the app on screen; App access limits apply to them. */
+        private val APP_ROUTES = setOf(
+            "/ui", "/ui/find", "/ui/click", "/ui/set",
+            "/tap", "/swipe", "/longpress", "/scroll", "/type",
+            "/screenshot", "/parse", "/parse/tap"
+        )
     }
 
     private val gson = Gson()
@@ -62,6 +72,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         return try {
             val params = parseParams(session)
+            accessGate(uri, method)?.let { return it }
             when {
                 // ─── Health ─────────────────────────────────
                 uri == "/" || uri == "/health" -> json(ApiResponse(true, mapOf(
@@ -74,6 +85,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                     "captureGranted" to ScreenCaptureManager.isGranted,
                     "captureWarm" to ScreenCaptureManager.isWarm(),
                     "parse" to ScreenParser.AVAILABLE,
+                    "appLimits" to AccessSettings.current(context).mode.wire,
                     "uptime" to ((System.currentTimeMillis() - startedAtMs) / 1000L)
                 )))
 
@@ -148,6 +160,28 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         } catch (e: Exception) {
             errorResponse(500, e.message ?: "Internal error")
         }
+    }
+
+    // ─── App access ───────────────────────────────────────────
+
+    /**
+     * Limits set on Claw Companion's App access screen. /press, /intent and /batch check
+     * inside, because back/home/recents and the app being opened need their own rules.
+     */
+    private fun accessGate(uri: String, method: Method): Response? {
+        val feature = when {
+            uri == "/sms" -> AccessPolicy.Feature.SMS_READ
+            uri == "/sms/send" -> AccessPolicy.Feature.SMS_SEND
+            uri == "/contacts" -> AccessPolicy.Feature.CONTACTS
+            uri == "/calls" -> AccessPolicy.Feature.CALL_LOG
+            uri.startsWith("/notifications") -> AccessPolicy.Feature.NOTIFICATIONS
+            uri == "/clipboard" -> AccessPolicy.Feature.CLIPBOARD
+            uri.startsWith("/settings/") && method != Method.GET -> AccessPolicy.Feature.SETTINGS_WRITE
+            else -> null
+        }
+        if (feature != null) return AccessGate.featureBlocked(context, feature)?.let { errorResponse(403, it) }
+        if (uri in APP_ROUTES) return AccessGate.appBlocked(context)?.let { errorResponse(403, it) }
+        return null
     }
 
     // ─── UI Tree ──────────────────────────────────────────────
@@ -349,6 +383,9 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val req = parseBody(session, PressRequest::class.java) ?: return errorResponse(400, "Invalid request")
         val key = req.key ?: return errorResponse(400, "Missing key")
+        if (!AccessSettings.current(context).isEscapeKey(key)) {
+            AccessGate.appBlocked(context)?.let { return errorResponse(403, it) }
+        }
         val success = pressByName(service, key) ?: return errorResponse(400, "Unknown key: $key")
         return json(ApiResponse(success))
     }
@@ -381,7 +418,10 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             // First attempt to type directly into currently focused input field
             val typed = service.typeIntoFocusedNode(text)
             if (!typed) {
-                // Fallback: set primary clip
+                // Fallback: set primary clip, unless clipboard access is turned off
+                if (AccessGate.featureBlocked(context, AccessPolicy.Feature.CLIPBOARD) != null) {
+                    return errorResponse(403, "No focused text field, and the clipboard fallback is turned off in Claw Companion's App access settings.")
+                }
                 setClipboardText(text)
             }
             true
@@ -420,6 +460,13 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             }
 
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (AccessSettings.current(context).appLimitsOn) {
+                val target = intent.component?.packageName ?: intent.`package`
+                    ?: context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                        ?.activityInfo?.packageName
+                        ?.takeIf { it != "android" }   // the app chooser: the app picked there is checked once it opens
+                AccessGate.launchBlocked(context, target)?.let { return errorResponse(403, it) }
+            }
             context.startActivity(intent)
             return json(ApiResponse(true, mapOf(
                 "action" to (intent.action ?: ""),
@@ -646,6 +693,9 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val runner = BatchRunner(object : BatchRunner.Device {
             override val parseAvailable: Boolean get() = ScreenParser.AVAILABLE
+            override fun blockedFor(step: BatchRunner.Step?): String? =
+                if (step is BatchRunner.Step.Press && AccessSettings.current(context).isEscapeKey(step.key)) null
+                else AccessGate.appBlocked(context)
             override fun tap(x: Int, y: Int): Boolean = service.tap(x, y)
             override fun press(key: String): Boolean? = pressByName(service, key)
             override fun type(text: String): Boolean = service.typeIntoFocusedNode(text)

@@ -39,6 +39,24 @@ class ClawAccessibilityService : AccessibilityService() {
         instance = this
     }
 
+    @Volatile
+    private var activePkg: String? = null
+    @Volatile
+    private var activePkgAtMs = 0L
+
+    /**
+     * Package of the app in the active window (the one taking input), or null when there is
+     * none. [maxAgeMs] > 0 reuses a look taken that recently, for the fast input port.
+     */
+    fun activePackage(maxAgeMs: Long = 0): String? {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (maxAgeMs > 0 && activePkgAtMs != 0L && now - activePkgAtMs <= maxAgeMs) return activePkg
+        val pkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+        activePkg = pkg
+        activePkgAtMs = now
+        return pkg
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Event processing handled on demand via UI queries
     }
