@@ -71,6 +71,24 @@ class AgentCoreTest {
         assertNull(AppMatch.pick("telegram", apps))
     }
 
+    @Test fun appSuggestions() {
+        val apps = listOf(AppMatch.App("Clock", "com.google.android.deskclock"), AppMatch.App("Calendar", "com.google.android.calendar"),
+            AppMatch.App("Settings", "com.android.settings"))
+        assertEquals(listOf("Clock"), AppMatch.suggest("com.android.clock", apps).map { it.label })
+        assertEquals(emptyList<String>(), AppMatch.suggest("com.android", apps).map { it.label })
+    }
+
+    @Test fun promptShowsTitleAndAsksForDone() {
+        val p = PromptBuilder().build(PromptBuilder.Input(
+            task = "Open display settings", generalNote = null, appNote = null,
+            appPackage = "com.android.settings", appLabel = "Settings", lastState = null,
+            history = emptyList(), screen = listOf("[4] switch \"Dark theme\" off"),
+            blocked = null, step = 3, maxSteps = 15, feedback = null, screenName = "Display"))
+        assertTrue(p.suffix.contains("Title: Display\n"))
+        assertTrue(p.suffix.contains("reply done"))
+        assertTrue(p.prefix.contains("\"action\":\"home\""))
+    }
+
     @Test fun promptSplitsPrefixAndSuffix() {
         val p = PromptBuilder().build(PromptBuilder.Input(
             task = "Open display settings", generalNote = "general", appNote = "app note",

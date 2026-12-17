@@ -124,7 +124,17 @@ class AndroidScreen(private val context: Context) : AgentScreen {
         val apps = pm.queryIntentActivities(launcher, 0).map {
             AppMatch.App(it.loadLabel(pm).toString(), it.activityInfo.packageName)
         }.distinctBy { it.packageName }
-        val app = AppMatch.pick(query, apps) ?: return false to "No app called \"$query\""
+        val app = AppMatch.pick(query, apps) ?: run {
+            val close = AppMatch.suggest(query, apps)
+            return false to if (close.isEmpty()) {
+                "No app called \"$query\". Go home and look in the app drawer"
+            } else {
+                "No app called \"$query\". Similar: " + close.joinToString(", ") { "${it.label} (${it.packageName})" }
+            }
+        }
+        if (app.packageName == service.foreground()["package"]) {
+            return false to "${app.label} is already open. Use the elements on the screen, or back"
+        }
         AccessGate.launchBlocked(context, app.packageName)?.let { return false to it }
         val intent = pm.getLaunchIntentForPackage(app.packageName) ?: return false to "${app.label} can't be opened"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

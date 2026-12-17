@@ -81,4 +81,17 @@ object AppMatch {
         val compact = q.replace(" ", "")
         return apps.filter { it.packageName.lowercase().contains(compact) }.minByOrNull { it.packageName.length }
     }
+
+    private val NOISE = setOf("com", "android", "google", "app", "apps", "the", "org", "net", "open")
+
+    /** Apps whose name or package shares a word with [query], for a "did you mean" hint. */
+    fun suggest(query: String, apps: List<App>, max: Int = 3): List<App> {
+        val words = query.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 && it !in NOISE }
+        if (words.isEmpty()) return emptyList()
+        return apps.filter { app ->
+            val label = app.label.lowercase()
+            val pkg = app.packageName.lowercase()
+            words.any { label.contains(it) || pkg.contains(it) }
+        }.sortedBy { it.label.length }.take(max)
+    }
 }

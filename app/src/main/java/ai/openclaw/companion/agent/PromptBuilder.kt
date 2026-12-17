@@ -35,7 +35,9 @@ class PromptBuilder(
         val blocked: String?,
         val step: Int,
         val maxSteps: Int,
-        val feedback: String?
+        val feedback: String?,
+        /** The screen's title, when one can be found. */
+        val screenName: String? = null
     )
 
     fun build(input: Input): Prompt {
@@ -60,6 +62,7 @@ class PromptBuilder(
         user.append("\n# Screen\n")
         val app = listOfNotNull(input.appLabel?.takeIf { it.isNotBlank() }, pkg).distinct().joinToString(" / ")
         user.append("App: ").append(app.ifEmpty { "unknown" }).append('\n')
+        input.screenName?.trim()?.takeIf { it.isNotEmpty() }?.let { user.append("Title: ").append(it.take(60)).append('\n') }
         when {
             input.blocked != null -> user.append("(This app is blocked by App Access: ").append(input.blocked)
                 .append(" Use back, home or open another app.)\n")
@@ -67,7 +70,7 @@ class PromptBuilder(
             else -> input.screen.forEach { user.append(it).append('\n') }
         }
         user.append("\nStep ").append(input.step).append(" of ").append(input.maxSteps)
-            .append(". Reply with one JSON action.")
+            .append(". If this screen already shows what the task asked for, reply done. Otherwise reply with one JSON action.")
 
         val suffix = "<|im_start|>user\n$user<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
         return Prompt(prefix, suffix)
@@ -89,7 +92,9 @@ You control an Android phone to finish one short task. Each turn you see the scr
 {"why":"...","action":"tap","id":12}  tap element 12
 {"why":"...","action":"type","id":15,"text":"hello"}  replace the text in field 15
 {"why":"...","action":"scroll","direction":"down"}  down shows what is below; also up, left, right
-{"why":"...","action":"back"}  also "home" and "wait"
+{"why":"...","action":"back"}  go back one screen
+{"why":"...","action":"home"}  go to the home screen
+{"why":"...","action":"wait"}  wait for the screen to load
 {"why":"...","action":"open","app":"Settings"}  open an app by its name or package
 {"why":"...","action":"done","app":"Settings","label":"Display"}  the task is finished; app is the app on screen now, label is a text on screen now that proves it
 {"why":"...","action":"ask","question":"..."}  you need the user to tell you something
@@ -98,8 +103,9 @@ Rules:
 - Use only ids from the current screen.
 - Keep "why" to a few words.
 - Do the task and nothing more. Never send, pay, buy, post or delete unless the task asks for it.
-- If an action did not change the screen, try something else.
-- Say done only when the current screen already shows the result.
+- If an action did not change the screen, try something else. Never repeat the same action twice in a row.
+- To find an item in an app, tap the element with that label. If it isn't in the list, scroll down.
+- Say done as soon as the current screen shows the result. Use the Title or a label from the screen list.
 - When the notes say to stop with needs_input, use ask. When they say to stop with failed, use fail.
 """.trimIndent()
     }

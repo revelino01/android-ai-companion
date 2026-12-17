@@ -148,7 +148,8 @@ class AgentLoop(
                         blocked = snap.blocked,
                         step = step,
                         maxSteps = config.maxSteps,
-                        feedback = feedback
+                        feedback = feedback,
+                        screenName = snap.screenName
                     )
                 )
                 feedback = null
