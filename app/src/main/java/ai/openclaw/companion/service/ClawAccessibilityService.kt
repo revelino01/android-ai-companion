@@ -12,6 +12,9 @@ import android.provider.Settings
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import ai.openclaw.companion.agent.ui.AgentOverlay
+import ai.openclaw.companion.agent.ui.OverlayGate
 import ai.openclaw.companion.model.TreeNode
 import ai.openclaw.companion.server.ClickTarget
 import ai.openclaw.companion.server.EditKeys
@@ -70,6 +73,23 @@ class ClawAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        AgentOverlay.attach(this)
+    }
+
+    /**
+     * Root of the app on screen. Like rootInActiveWindow, except that when Claw's own floating
+     * panel has focus (you are typing a command) it is the app's window under it: the panel
+     * is never part of what /ui reports or the agent reads.
+     */
+    fun appRoot(): AccessibilityNodeInfo? {
+        val root = try { rootInActiveWindow } catch (_: Exception) { null }
+        val type = try { root?.window?.type } catch (_: Exception) { null }
+        if (root != null && type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return root
+        return try {
+            windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.root
+        } catch (_: Exception) {
+            null
+        }
     }
 
     @Volatile
@@ -84,7 +104,7 @@ class ClawAccessibilityService : AccessibilityService() {
     fun activePackage(maxAgeMs: Long = 0): String? {
         val now = android.os.SystemClock.uptimeMillis()
         if (maxAgeMs > 0 && activePkgAtMs != 0L && now - activePkgAtMs <= maxAgeMs) return activePkg
-        val pkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+        val pkg = try { appRoot()?.packageName?.toString() } catch (_: Exception) { null }
         activePkg = pkg
         activePkgAtMs = now
         return pkg
@@ -99,9 +119,11 @@ class ClawAccessibilityService : AccessibilityService() {
         var title: String? = null
         var keyboard = false
         try {
+            val appWindowId = appRoot()?.windowId
             for (w in windows) {
-                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) keyboard = true
-                if (w.isActive && w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) keyboard = true
+                if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    (w.id == appWindowId || (appWindowId == null && w.isActive))) {
                     title = w.title?.toString()?.takeIf { it.isNotBlank() }
                 }
             }
@@ -138,12 +160,15 @@ class ClawAccessibilityService : AccessibilityService() {
             activeStroke = null
         }
         instance = null
+        AgentOverlay.detach()
         super.onDestroy()
     }
 
     // ─── Native Screenshot (Android 11+ / API 30+) ─────────────
 
-    fun takeScreenshot(timeoutMs: Long = 3000): Bitmap? {
+    fun takeScreenshot(timeoutMs: Long = 3000): Bitmap? = OverlayGate.withoutOverlay { takeScreenshotRaw(timeoutMs) }
+
+    private fun takeScreenshotRaw(timeoutMs: Long): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val latch = CountDownLatch(1)
             val resultRef = AtomicReference<Bitmap?>(null)
@@ -198,7 +223,7 @@ class ClawAccessibilityService : AccessibilityService() {
         pruneEmpty: Boolean = false,
         nodes: MutableList<AccessibilityNodeInfo>? = null
     ): Map<String, Any?> {
-        val root = rootInActiveWindow ?: return mapOf("className" to "empty", "text" to "No active window")
+        val root = appRoot() ?: return mapOf("className" to "empty", "text" to "No active window")
         val rect = Rect()
         val screen = ScreenCaptureManager.getScreenMetrics(this)
         val map = buildNodeMap(root, 0, maxDepth, pruneEmpty, rect, nodes, screen.width, screen.height)
@@ -319,7 +344,7 @@ class ClawAccessibilityService : AccessibilityService() {
     }
 
     fun dumpUiTree(): TreeNode {
-        val root = rootInActiveWindow ?: return TreeNode("empty", "No active window", "", "", "")
+        val root = appRoot() ?: return TreeNode("empty", "No active window", "", "", "")
         return buildTree(root)
     }
 
@@ -369,7 +394,7 @@ class ClawAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
-            dispatchGestureInternal(gesture, safeDur, async)
+            OverlayGate.passThrough(listOf(x to y)) { dispatchGestureInternal(gesture, safeDur, async) }
         } catch (e: Exception) {
             fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -387,7 +412,7 @@ class ClawAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
-            dispatchGestureInternal(gesture, safeDur, async)
+            OverlayGate.passThrough(listOf(x1 to y1, x2 to y2)) { dispatchGestureInternal(gesture, safeDur, async) }
         } catch (e: Exception) {
             fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -402,7 +427,7 @@ class ClawAccessibilityService : AccessibilityService() {
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, safeDur))
                 .build()
-            dispatchGestureInternal(gesture, safeDur, async)
+            OverlayGate.passThrough(listOf(x to y)) { dispatchGestureInternal(gesture, safeDur, async) }
         } catch (e: Exception) {
             fail("Android would not build the gesture: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -424,7 +449,7 @@ class ClawAccessibilityService : AccessibilityService() {
                 added++
             }
             if (added == 0) return false
-            dispatchGestureInternal(builder.build(), safeDur, async)
+            OverlayGate.passThrough(points) { dispatchGestureInternal(builder.build(), safeDur, async) }
         } catch (_: Exception) {
             false
         }
@@ -525,7 +550,7 @@ class ClawAccessibilityService : AccessibilityService() {
     // ─── Node Actions ──────────────────────────────────────────
 
     fun findNodeById(viewId: String): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
+        val root = appRoot() ?: return null
         // Try native lookup first (fastest Binder call)
         try {
             val nativeMatches = root.findAccessibilityNodeInfosByViewId(viewId)
@@ -551,7 +576,7 @@ class ClawAccessibilityService : AccessibilityService() {
     }
 
     fun findNodesByText(text: String): List<AccessibilityNodeInfo> {
-        val root = rootInActiveWindow ?: return emptyList()
+        val root = appRoot() ?: return emptyList()
         try {
             val nativeMatches = root.findAccessibilityNodeInfosByText(text)
             if (!nativeMatches.isNullOrEmpty()) {
@@ -584,7 +609,7 @@ class ClawAccessibilityService : AccessibilityService() {
      */
     fun clickMatching(viewId: String?, text: String?): ClickOutcome {
         val query = viewId ?: text ?: return ClickOutcome(false, emptyMap(), "Provide viewId or text.")
-        val root = rootInActiveWindow ?: return ClickOutcome(false, emptyMap(), NO_WINDOW)
+        val root = appRoot() ?: return ClickOutcome(false, emptyMap(), NO_WINDOW)
         val matches = if (viewId != null) findNodesById(root, viewId) else findNodesByText(query)
         val screen = ScreenCaptureManager.getScreenMetrics(this)
         val candidates = matches.mapIndexed { i, node ->
@@ -664,6 +689,26 @@ class ClawAccessibilityService : AccessibilityService() {
         )
     }
 
+    /**
+     * Clicks a node from a UI read the way a person would: its nearest clickable ancestor
+     * (a label inside a row clicks the row), or a tap on its centre when nothing above it
+     * is clickable. For the agent, which names nodes by id.
+     */
+    fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        val alive = try { node.refresh() } catch (_: Exception) { false }
+        if (!alive) return fail("That element is no longer on screen.")
+        val depth = clickableDepth(node)
+        if (depth != null) {
+            val target = ancestor(node, depth)
+            if (target != null && act(target, AccessibilityNodeInfo.ACTION_CLICK)) return true
+        }
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        val screen = ScreenCaptureManager.getScreenMetrics(this)
+        val box = UiVisibility.clip(UiVisibility.normalize(r.left, r.top, r.right, r.bottom), screen.width, screen.height)
+            ?: return fail("That element is off screen. Scroll to it first.")
+        return tap((box.left + box.right) / 2, (box.top + box.bottom) / 2)
+    }
+
     fun clickNode(viewId: String): Boolean {
         val node = findNodeById(viewId) ?: return fail("No node with viewId \"$viewId\" on screen.")
         return act(node, AccessibilityNodeInfo.ACTION_CLICK)
@@ -677,7 +722,7 @@ class ClawAccessibilityService : AccessibilityService() {
     }
 
     fun typeIntoFocusedNode(text: String): Boolean {
-        val root = rootInActiveWindow ?: return fail(NO_WINDOW)
+        val root = appRoot() ?: return fail(NO_WINDOW)
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail(NO_FOCUS)
         val args = Bundle()
         args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -717,7 +762,7 @@ class ClawAccessibilityService : AccessibilityService() {
     /** Presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+. */
     fun pressEnter(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return fail("enter needs Android 11 or newer.")
-        val root = rootInActiveWindow ?: return fail(NO_WINDOW)
+        val root = appRoot() ?: return fail(NO_WINDOW)
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return fail(NO_FOCUS)
         if (act(focused, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return true
         return fail("The focused field has no enter action (it may be a single-line field with no search or send key).")

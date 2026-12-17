@@ -16,6 +16,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import ai.openclaw.companion.access.AccessGate
 import ai.openclaw.companion.access.AccessPolicy
 import ai.openclaw.companion.access.AccessSettings
+import ai.openclaw.companion.agent.android.AgentController
+import ai.openclaw.companion.agent.ui.OverlayGate
 import ai.openclaw.companion.model.*
 import ai.openclaw.companion.parse.ParseStore
 import ai.openclaw.companion.parse.ScreenParser
@@ -121,6 +123,12 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 uri == "/parse" && method == Method.GET -> parseScreen(params)
                 uri == "/parse/tap" && method == Method.POST -> parseTap(session)
 
+                // ─── On-device agent ───────────────────────
+                uri == "/agent/run" && method == Method.POST -> agentRun(session)
+                uri == "/agent/stop" && method == Method.POST -> agentStop()
+                uri == "/agent/answer" && method == Method.POST -> agentAnswer(session)
+                uri == "/agent/status" && method == Method.GET -> agentStatus()
+
                 // ─── Batch (short fixed sequences) ──────────
                 uri == "/batch" && method == Method.POST -> runBatch(session)
 
@@ -184,6 +192,59 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         if (feature != null) return AccessGate.featureBlocked(context, feature)?.let { errorResponse(403, it) }
         if (uri in APP_ROUTES) return AccessGate.appBlocked(context)?.let { errorResponse(403, it) }
         return null
+    }
+
+    // ─── On-device agent ──────────────────────────────────────
+
+    private data class AgentRunRequest(val task: String? = null)
+    private data class AgentAnswerRequest(val yes: Boolean? = null)
+
+    /** POST /agent/run {"task": "..."}: starts a task for the agent in the app; answers at once. */
+    private fun agentRun(session: IHTTPSession): Response {
+        val task = parseBody(session, AgentRunRequest::class.java)?.task?.trim()
+        if (task.isNullOrEmpty()) return errorResponse(400, "Provide a task.")
+        if (ClawAccessibilityService.instance == null) return errorResponse(503, "Accessibility service not enabled")
+        if (!AgentController.start(context, task)) return errorResponse(409, "A task is already running. POST /agent/stop first.")
+        return agentStatus()
+    }
+
+    private fun agentStop(): Response {
+        AgentController.stop()
+        return agentStatus()
+    }
+
+    /** POST /agent/answer {"yes": true|false}: answers the agent's question before a risky tap. */
+    private fun agentAnswer(session: IHTTPSession): Response {
+        val yes = parseBody(session, AgentAnswerRequest::class.java)?.yes ?: return errorResponse(400, "Provide yes: true or false.")
+        if (!AgentController.answer(yes)) return errorResponse(409, "The agent isn't waiting for an answer.")
+        return agentStatus()
+    }
+
+    /** GET /agent/status: what the agent is doing, and how the last task ended (last.json). */
+    private fun agentStatus(): Response {
+        val s = AgentController.status
+        val last = s.last ?: try { AgentController.storage(context).lastState.read() } catch (_: Exception) { null }
+        return json(ApiResponse(true, linkedMapOf(
+            "phase" to s.phase.wire,
+            "status" to s.text,
+            "task" to s.task,
+            "question" to s.question,
+            "modelLoaded" to AgentController.modelLoaded,
+            "last" to last?.let {
+                linkedMapOf(
+                    "task" to it.task,
+                    "status" to it.status.wire,
+                    "reason" to it.reason,
+                    "app" to it.appPackage,
+                    "screen" to it.screen,
+                    "labels" to it.labels,
+                    "steps" to it.steps,
+                    "screenshot" to it.screenshot,
+                    "at" to it.at.toString(),
+                    "runId" to it.runId
+                )
+            }
+        )))
     }
 
     // ─── UI Tree ──────────────────────────────────────────────
@@ -527,7 +588,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
 
         if (formatParam == "raw") {
-            return when (val res = ScreenCaptureManager.acquireFrame(context, reqWidth, reqHeight)) {
+            return when (val res = OverlayGate.withoutOverlay { ScreenCaptureManager.acquireFrame(context, reqWidth, reqHeight) }) {
                 is ScreenCaptureManager.AcquireResult.Frame -> res.lease.use { lease ->
                     val s = lease.slot
                     val copy = s.data.copyOf(s.byteLength)
@@ -556,8 +617,10 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             }
         }
 
-        val bitmap = ScreenCaptureManager.captureScreenshot(context, reqWidth, reqHeight)
-            ?: ClawAccessibilityService.instance?.takeScreenshot()
+        val bitmap = OverlayGate.withoutOverlay {
+            ScreenCaptureManager.captureScreenshot(context, reqWidth, reqHeight)
+                ?: ClawAccessibilityService.instance?.takeScreenshot()
+        }
             ?: return errorResponse(500, ScreenCaptureManager.lastError ?: "Capture failed")
 
         val (compressFormat, mimeType) = compressFormatFor(formatParam)
@@ -607,8 +670,10 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         region: UiVisibility.Box, screenWidth: Int, screenHeight: Int,
         formatParam: String, quality: Int, scale: Float?, width: Int?, height: Int?
     ): Response {
-        val bitmap = ScreenCaptureManager.captureScreenshot(context, null, null)
-            ?: ClawAccessibilityService.instance?.takeScreenshot()
+        val bitmap = OverlayGate.withoutOverlay {
+            ScreenCaptureManager.captureScreenshot(context, null, null)
+                ?: ClawAccessibilityService.instance?.takeScreenshot()
+        }
             ?: return errorResponse(500, ScreenCaptureManager.lastError ?: "Capture failed")
         val plan = ScreenshotRegion.plan(region, screenWidth, screenHeight, bitmap.width, bitmap.height, scale, width, height)
         val crop = Bitmap.createBitmap(bitmap, plan.cropLeft, plan.cropTop, plan.cropWidth, plan.cropHeight)
@@ -663,8 +728,10 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         // Taken before the capture: anything that acts on the screen after this expires the parse.
         val actionSeq = ClawAccessibilityService.actionSeq
         // No explicit size: resizing would disturb frame-stream clients sharing the VirtualDisplay.
-        val bitmap = (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
-            ?: ClawAccessibilityService.instance?.takeScreenshot()
+        val bitmap = OverlayGate.withoutOverlay {
+            (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
+                ?: ClawAccessibilityService.instance?.takeScreenshot()
+        }
             ?: return ParseRun.Err(503, "No screen capture available. Grant screen capture or enable the Accessibility Service.")
 
         val startedMs = System.currentTimeMillis()

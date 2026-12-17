@@ -16,6 +16,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import ai.openclaw.companion.access.AccessPolicy
 import ai.openclaw.companion.access.AccessSettings
+import ai.openclaw.companion.agent.android.AgentController
+import ai.openclaw.companion.agent.android.AgentSettings
+import ai.openclaw.companion.agent.ui.AgentOverlay
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.OpenableColumns
+import java.io.File
 import ai.openclaw.companion.service.ClawAccessibilityService
 import ai.openclaw.companion.service.ClawForegroundService
 import ai.openclaw.companion.service.ClawNotificationListener
@@ -38,6 +44,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlayBadge: TextView
 
     private var isServiceRunning = false
+
+    private val agentListener = AgentController.Listener { s -> runOnUiThread { updateAgentCard(s) } }
+
+    /** "Choose model": copies a .gguf file into the agent's model folder. */
+    private val pickModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importModel(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +85,17 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, AppAccessActivity::class.java))
         }
 
+        findViewById<Button>(R.id.agentModelBtn).setOnClickListener {
+            pickModel.launch(arrayOf("*/*"))
+        }
+        findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.agentPanelSwitch).apply {
+            isChecked = AgentSettings.load(this@MainActivity).panelEnabled
+            setOnCheckedChangeListener { _, on ->
+                AgentSettings.setPanelEnabled(this@MainActivity, on)
+                AgentOverlay.refresh(ClawAccessibilityService.instance)
+            }
+        }
+
         // Request runtime permissions
         requestRuntimePermissions()
 
@@ -96,6 +120,7 @@ class MainActivity : AppCompatActivity() {
         updatePermissionStatuses()
         updateServiceStatus()
         updateAppAccessStatus()
+        AgentController.addListener(agentListener)
 
         // Check if launched from /screenshot/grant
         if (intent?.getBooleanExtra("request_media_projection", false) == true) {
@@ -107,6 +132,57 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         ClawForegroundService.onStateChanged = null
+        AgentController.removeListener(agentListener)
+    }
+
+    private fun updateAgentCard(s: AgentController.Status) {
+        findViewById<TextView>(R.id.agentStatus).text = when {
+            s.busy -> s.text
+            s.last != null -> AgentController.summary(s.last)
+            ClawAccessibilityService.instance == null -> "Turn on Accessibility to use the agent"
+            else -> "Ready. Tap the bubble to give it a task."
+        }
+        if (copying) return
+        val model = AgentSettings.modelFile(this)
+        findViewById<TextView>(R.id.agentModel).text = model?.let {
+            "Model: ${it.name} (${it.length() / (1024 * 1024)} MB)"
+        } ?: "No model yet. Choose a .gguf file, e.g. Qwen3.5-2B Q4_0."
+    }
+
+    @Volatile private var copying = false
+
+    private fun importModel(uri: Uri) {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: "model.gguf"
+        val modelText = findViewById<TextView>(R.id.agentModel)
+        if (!name.endsWith(".gguf", ignoreCase = true)) {
+            modelText.text = "That isn't a .gguf model file."
+            return
+        }
+        copying = true
+        modelText.text = "Copying $name…"
+        Thread {
+            val dir = AgentSettings.modelDir(this)
+            val tmp = File(dir, "$name.part")
+            val msg = try {
+                contentResolver.openInputStream(uri)!!.use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 20) } }
+                val target = File(dir, name)
+                target.delete()
+                if (!tmp.renameTo(target)) throw java.io.IOException("Couldn't save $name")
+                AgentSettings.setModelPath(this, "")   // use the newest file in the folder
+                AgentController.unloadModel()
+                null
+            } catch (e: Exception) {
+                tmp.delete()
+                "Copy failed: ${e.message}"
+            }
+            runOnUiThread {
+                copying = false
+                updateAgentCard(AgentController.status)
+                msg?.let { modelText.text = it }
+            }
+        }.start()
     }
 
     override fun onNewIntent(intent: Intent) {
