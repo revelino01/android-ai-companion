@@ -86,4 +86,6 @@ dependencies {
     "parseImplementation"("com.google.mlkit:text-recognition:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Run log tests use real SQLite on the JVM
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
 }
