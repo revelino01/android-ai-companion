@@ -120,8 +120,15 @@ if [ -f "$DB" ]; then
     replace(ifnull(action_json, 'PARSE ERROR: '||ifnull(parse_error,'')),char(10),' '), ifnull(error,''), app_after FROM steps ORDER BY run_id, step"
   say "Raw replies"
   sqlite3 -separator ' | ' "$DB" "SELECT run_id, step, replace(model_output,char(10),' ') FROM steps ORDER BY run_id, step"
-  say "First prompt (run 1, step 1)"
-  sqlite3 "$DB" "SELECT prompt_text FROM steps ORDER BY run_id, step LIMIT 1" | head -c 6000; echo
+  say "First prompt (system part, once)"
+  sqlite3 "$DB" "SELECT prompt_text FROM steps ORDER BY run_id, step LIMIT 1" | sed -n '/<|im_start|>system/,/<|im_end|>/p' | head -c 5000; echo
+  say "What the model saw (user part) at steps 2, 3 and the last step of each run"
+  for r in $(sqlite3 "$DB" "SELECT id FROM runs ORDER BY id"); do
+    for s in $(sqlite3 "$DB" "SELECT step FROM steps WHERE run_id=$r AND (step IN (2,3) OR step=(SELECT max(step) FROM steps WHERE run_id=$r)) ORDER BY step"); do
+      echo "--- run $r step $s"
+      sqlite3 "$DB" "SELECT prompt_text FROM steps WHERE run_id=$r AND step=$s" | sed -n '/<|im_start|>user/,/<|im_end|>/p' | head -c 2500; echo
+    done
+  done
 else
   echo "No runs.db"; ls -R "$OUT/agent" 2>/dev/null | head
 fi
