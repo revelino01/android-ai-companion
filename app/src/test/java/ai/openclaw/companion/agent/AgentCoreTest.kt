@@ -1,0 +1,211 @@
+package ai.openclaw.companion.agent
+
+import ai.openclaw.companion.agent.store.LastState
+import ai.openclaw.companion.agent.store.RunStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class AgentCoreTest {
+
+    private fun ok(raw: String) = (ActionParser.parse(raw) as ActionParser.Result.Ok).step.action
+
+    @Test fun parsesEveryAction() {
+        assertEquals(AgentAction.Tap(12), ok("""{"why":"x","action":"tap","id":12}"""))
+        assertEquals(AgentAction.Type(3, "hi"), ok("""{"why":"x","action":"type","id":3,"text":"hi"}"""))
+        assertEquals(AgentAction.Scroll("down"), ok("""{"why":"x","action":"scroll","direction":"down"}"""))
+        assertEquals(AgentAction.Back, ok("""{"why":"x","action":"back"}"""))
+        assertEquals(AgentAction.Open("Settings"), ok("""{"why":"x","action":"open","app":"Settings"}"""))
+        assertEquals(AgentAction.Done("Settings", "Display"), ok("""{"why":"x","action":"done","app":"Settings","label":"Display"}"""))
+        assertEquals(AgentAction.Ask("which?"), ok("""noise {"why":"x","action":"ask","question":"which?"} tail"""))
+    }
+
+    @Test fun rejectsBadReplies() {
+        assertTrue(ActionParser.parse("hello") is ActionParser.Result.Error)
+        assertTrue(ActionParser.parse("""{"action":"tap"}""") is ActionParser.Result.Error)
+        assertTrue(ActionParser.parse("""{"action":"scroll","direction":"sideways"}""") is ActionParser.Result.Error)
+        assertTrue(ActionParser.parse("""{"action":"fly"}""") is ActionParser.Result.Error)
+        assertTrue(ActionParser.parse("""{"action":"tap","id":-1}""") is ActionParser.Result.Error)
+    }
+
+    @Test fun screenTextLines() {
+        val tree = mapOf(
+            "id" to 0, "className" to "android.widget.FrameLayout", "children" to listOf(
+                mapOf("id" to 4, "className" to "android.widget.Button", "text" to "Display", "clickable" to true),
+                mapOf("id" to 5, "className" to "android.widget.Switch", "text" to "Wi-Fi", "clickable" to true, "checked" to true),
+                mapOf("id" to 6, "className" to "android.widget.EditText", "text" to "", "editable" to true,
+                    "contentDescription" to "Search \"settings\"", "clickable" to true)
+            )
+        )
+        val lines = ScreenText.elements(tree).map { it.line }
+        assertEquals(listOf("[4] button \"Display\"", "[5] switch \"Wi-Fi\" on", "[6] field \"Search 'settings'\""), lines)
+    }
+
+    @Test fun riskyTapsAsk() {
+        assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Send", "WhatsApp"))
+        assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Hapus chat", null))
+        assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Pay now", null))
+        assertNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Display", null))
+        assertNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Sender settings", null))
+        assertNull(RiskCheck.confirmQuestion(AgentAction.Type(1, "send"), "Message", null))
+    }
+
+    @Test fun doneCheck() {
+        val texts = listOf("Display", "Brightness level")
+        assertNull(DoneCheck.check(AgentAction.Done("Settings", "Display"), "com.android.settings", "Settings", texts))
+        assertNull(DoneCheck.check(AgentAction.Done("com.android.settings", "brightness"), "com.android.settings", "Settings", texts))
+        assertNotNull(DoneCheck.check(AgentAction.Done("Chrome", "Display"), "com.android.settings", "Settings", texts))
+        assertNotNull(DoneCheck.check(AgentAction.Done("Settings", "Wi-Fi"), "com.android.settings", "Settings", texts))
+    }
+
+    @Test fun appMatch() {
+        val apps = listOf(AppMatch.App("Settings", "com.android.settings"), AppMatch.App("Settings Suggestions", "x.y"),
+            AppMatch.App("WhatsApp", "com.whatsapp"), AppMatch.App("Chrome", "com.android.chrome"))
+        assertEquals("com.android.settings", AppMatch.pick("settings", apps)?.packageName)
+        assertEquals("com.whatsapp", AppMatch.pick("whats", apps)?.packageName)
+        assertEquals("com.android.chrome", AppMatch.pick("com.android.chrome", apps)?.packageName)
+        assertNull(AppMatch.pick("telegram", apps))
+    }
+
+    @Test fun promptSplitsPrefixAndSuffix() {
+        val p = PromptBuilder().build(PromptBuilder.Input(
+            task = "Open display settings", generalNote = "general", appNote = "app note",
+            appPackage = "com.android.settings", appLabel = "Settings",
+            lastState = LastState("old", RunStatus.DONE, "fine", at = Instant.EPOCH),
+            history = listOf("tap [4] \"Display\" -> ok"), screen = listOf("[4] button \"Display\""),
+            blocked = null, step = 2, maxSteps = 15, feedback = null))
+        assertTrue(p.prefix.startsWith("<|im_start|>system\n"))
+        assertTrue(p.prefix.contains("app note"))
+        assertFalse(p.prefix.contains("Open display settings"))
+        assertTrue(p.suffix.contains("Step 2 of 15"))
+        assertTrue(p.suffix.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
+    }
+}
+
+/** A scripted phone: screens by name, taps move between them. */
+private class FakeScreen(var current: String) : AgentScreen {
+    val screens = mapOf(
+        "home" to listOf("[1] icon \"Settings\""),
+        "settings" to listOf("[4] button \"Display\"", "[7] button \"Delete all\""),
+        "display" to listOf("[9] switch \"Dark theme\" off")
+    )
+    val performed = mutableListOf<AgentAction>()
+    override fun snapshot(): AgentScreen.Snapshot {
+        val els = screens.getValue(current).map {
+            val id = it.substringAfter('[').substringBefore(']').toInt()
+            ScreenText.Element(id, "button", it.substringAfter('"').substringBefore('"'), it)
+        }
+        val texts = els.map { it.label } + listOf(current.replaceFirstChar { it.uppercase() })
+        val pkg = if (current == "home") "launcher" else "com.android.settings"
+        return AgentScreen.Snapshot(pkg, if (current == "home") "Launcher" else "Settings", els, texts, current, null, current)
+    }
+    override fun perform(action: AgentAction, before: AgentScreen.Snapshot): AgentScreen.Result {
+        performed += action
+        when {
+            action is AgentAction.Open -> current = "settings"
+            action == AgentAction.Tap(4) -> current = "display"
+            action == AgentAction.Back -> current = "settings"
+        }
+        return AgentScreen.Result(true, "ok", signatureAfter = current)
+    }
+    override fun screenshotJpeg(): ByteArray? = byteArrayOf(1)
+}
+
+private class FakeModel(vararg replies: String) : AgentModel {
+    val queue = ArrayDeque(replies.toList())
+    val prompts = mutableListOf<String>()
+    override val name = "fake"
+    override fun generate(prefix: String, suffix: String): AgentModel.Reply {
+        prompts += prefix + suffix
+        return AgentModel.Reply(queue.removeFirstOrNull() ?: """{"why":"","action":"wait"}""", 1)
+    }
+    override fun stop() {}
+}
+
+private class FakeUi(val answer: Boolean?) : AgentUi {
+    val statuses = mutableListOf<String>()
+    val questions = mutableListOf<String>()
+    override fun status(text: String) { statuses += text }
+    override fun confirm(question: String): Boolean? { questions += question; return answer }
+}
+
+class AgentLoopTest {
+
+    private fun loop(screen: AgentScreen, model: AgentModel, ui: AgentUi = FakeUi(true), steps: Int = 15) =
+        AgentLoop(screen, model, ui, null, null, null, AgentLoop.Config(maxSteps = steps))
+
+    @Test fun opensDisplayAndIsVerified() {
+        val screen = FakeScreen("home")
+        val ui = FakeUi(true)
+        val state = loop(screen, FakeModel(
+            """{"why":"open it","action":"open","app":"Settings"}""",
+            """{"why":"go","action":"tap","id":4}""",
+            """{"why":"there","action":"done","app":"Settings","label":"Dark theme"}"""
+        ), ui).run("Open display settings")
+        assertEquals(RunStatus.DONE, state.status)
+        assertEquals(3, state.steps)
+        assertEquals("com.android.settings", state.appPackage)
+        assertTrue(ui.statuses.contains("tapping Display, step 2"))
+    }
+
+    @Test fun falseDoneIsRejectedThenFails() {
+        val state = loop(FakeScreen("home"), FakeModel(
+            """{"why":"","action":"done","app":"Settings","label":"Display"}""",
+            """{"why":"","action":"done","app":"Settings","label":"Display"}""",
+            """{"why":"","action":"done","app":"Settings","label":"Display"}"""
+        )).run("Open display settings")
+        assertEquals(RunStatus.FAILED, state.status)
+    }
+
+    @Test fun badIdGetsFeedback() {
+        val model = FakeModel(
+            """{"why":"","action":"tap","id":99}""",
+            """{"why":"","action":"ask","question":"Which one?"}"""
+        )
+        val state = loop(FakeScreen("settings"), model).run("x")
+        assertEquals(RunStatus.NEEDS_INPUT, state.status)
+        assertEquals("Which one?", state.reason)
+        assertTrue(model.prompts[1].contains("There is no [99] on this screen."))
+    }
+
+    @Test fun riskyTapNeedsYes() {
+        val screen = FakeScreen("settings")
+        val ui = FakeUi(false)
+        val state = loop(screen, FakeModel("""{"why":"","action":"tap","id":7}"""), ui).run("clean up")
+        assertEquals(RunStatus.NEEDS_INPUT, state.status)
+        assertEquals(1, ui.questions.size)
+        assertTrue(screen.performed.isEmpty())
+    }
+
+    @Test fun stuckEndsTheRun() {
+        val screen = FakeScreen("display")
+        val state = loop(screen, FakeModel(*Array(10) { """{"why":"","action":"scroll","direction":"down"}""" })).run("x")
+        assertEquals(RunStatus.FAILED, state.status)
+        assertTrue(state.reason.startsWith("Stuck"))
+        assertEquals(4, screen.performed.size)
+    }
+
+    @Test fun capsSteps() {
+        val screen = FakeScreen("settings")
+        val replies = Array(10) { i -> if (i % 2 == 0) """{"why":"","action":"tap","id":4}""" else """{"why":"","action":"back"}""" }
+        val state = loop(screen, FakeModel(*replies), steps = 5).run("x")
+        assertEquals(RunStatus.FAILED, state.status)
+        assertEquals(5, state.steps)
+    }
+
+    @Test fun stopEndsStopped() {
+        val screen = FakeScreen("settings")
+        lateinit var l: AgentLoop
+        val model = object : AgentModel {
+            override val name = "m"
+            override fun generate(prefix: String, suffix: String): AgentModel.Reply { l.stop(); return AgentModel.Reply("{}", 1) }
+            override fun stop() {}
+        }
+        l = loop(screen, model)
+        assertEquals(RunStatus.STOPPED, l.run("x").status)
+    }
+}
