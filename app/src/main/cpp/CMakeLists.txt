@@ -26,6 +26,12 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     # Dot product and fp16 arithmetic: every 64-bit phone chip from about 2018 on.
     set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
     set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+elseif(ANDROID_ABI STREQUAL "x86_64")
+    # x86_64 Android is mostly emulators and Chromebooks. Without these, a cross build gets
+    # no SIMD at all and runs several times slower. Needs a Haswell-class CPU or newer.
+    foreach(opt GGML_SSE42 GGML_AVX GGML_AVX2 GGML_FMA GGML_F16C GGML_BMI2)
+        set(${opt} ON CACHE BOOL "" FORCE)
+    endforeach()
 endif()
 
 if(DEFINED CLAW_LLAMA_DIR)

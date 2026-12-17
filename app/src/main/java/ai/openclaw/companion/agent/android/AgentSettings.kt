@@ -15,6 +15,8 @@ object AgentSettings {
         val threads: Int = 4,
         val contextSize: Int = 4096,
         val maxSteps: Int = 15,
+        /** Time limit for one task. */
+        val maxMinutes: Int = 5,
         val temperature: Float = 0.2f,
         /** Ask before taps on send, pay, delete and the like. */
         val confirmRisky: Boolean = true
@@ -29,6 +31,7 @@ object AgentSettings {
             threads = p.getInt("threads", d.threads).coerceIn(1, 8),
             contextSize = p.getInt("ctx", d.contextSize).coerceIn(2048, 16384),
             maxSteps = p.getInt("steps", d.maxSteps).coerceIn(1, 50),
+            maxMinutes = p.getInt("minutes", d.maxMinutes).coerceIn(1, 60),
             temperature = p.getFloat("temp", d.temperature).coerceIn(0f, 1.5f),
             confirmRisky = p.getBoolean("confirm", d.confirmRisky)
         )

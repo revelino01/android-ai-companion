@@ -118,7 +118,11 @@ object AgentController {
                 return if (stopRequested) null else yes ?: false
             }
         }
-        val config = AgentLoop.Config(maxSteps = settings.maxSteps, confirmRisky = settings.confirmRisky)
+        val config = AgentLoop.Config(
+            maxSteps = settings.maxSteps,
+            maxMillis = settings.maxMinutes * 60_000L,
+            confirmRisky = settings.confirmRisky
+        )
         val l = AgentLoop(AndroidScreen(context), model, ui, store?.notes, store?.lastState, store?.runLog, config)
         loop = l
         if (stopRequested) l.stop()
