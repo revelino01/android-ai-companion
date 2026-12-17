@@ -59,15 +59,33 @@ class AgentCoreTest {
     @Test fun taskHint() {
         fun el(line: String, kind: String, label: String) = ScreenText.Element(1, kind, label, line)
         val sw = listOf(el("[24] switch \"Use Dark theme\" on", "switch", "Use Dark theme"))
-        val hint = TaskHint.note("Turn on dark theme", "Dark theme", sw)
+        val hint = TaskHint.note("Turn on dark theme", "Dark theme", "Settings", sw)
         assertNotNull(hint)
         assertTrue(hint!!.contains("switch \"Use Dark theme\" is on"))
-        assertNotNull(TaskHint.note("Open Display settings", "Display", emptyList()))
-        assertNotNull(TaskHint.note("Go to the home screen", "Home", emptyList()))
-        assertNull(TaskHint.note("Open Display settings", "Settings", emptyList()))
-        assertNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", emptyList()))
+        assertNotNull(TaskHint.note("Open Display settings", "Display", "Settings", emptyList()))
+        assertNotNull(TaskHint.note("Go to the home screen", "Home", "Pixel Launcher", emptyList()))
+        assertNull(TaskHint.note("Open Display settings", "Settings", "Settings", emptyList()))
+        assertNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", "Clock", emptyList()))
         val tab = listOf(el("[24] tab \"Alarm\" selected", "tab", "Alarm"))
-        assertNotNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", tab))
+        assertNotNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", "Clock", tab))
+        // The app name counts: title "Alarm" inside the Clock app.
+        assertNotNull(TaskHint.note("Open the Clock app and show the alarms", "Alarm", "Clock", emptyList()))
+        // A switch in the wrong state doesn't count.
+        assertNull(TaskHint.note("Turn off dark theme", "Display", "Settings", sw))
+        assertNotNull(TaskHint.note("Turn on dark theme", "Display", "Settings", sw))
+        // Odd hyphens still match: "Wi‑Fi" with a non-breaking hyphen.
+        assertNotNull(TaskHint.note("Open Wi-Fi settings", "Wi\u2011Fi", "Settings", emptyList()))
+    }
+
+    @Test fun navigationTasksEndWhenTheScreenIsReached() {
+        assertTrue(TaskHint.reached("Open Display settings", "Display", "Settings", emptyList()))
+        assertTrue(TaskHint.reached("Open the battery settings", "Battery", "Settings", emptyList()))
+        assertTrue(TaskHint.reached("Go to the home screen", "Home", "Pixel Launcher", emptyList()))
+        assertTrue(TaskHint.reached("Open the Clock app and show the alarms", "Alarm", "Clock", emptyList()))
+        assertFalse(TaskHint.reached("Open Display settings", "Settings", "Settings", emptyList()))
+        assertFalse(TaskHint.reached("Turn on dark theme", "Dark theme", "Settings", emptyList()))
+        assertFalse(TaskHint.reached("Open WhatsApp and send hi to Eko", "WhatsApp", "WhatsApp", emptyList()))
+        assertFalse(TaskHint.reached("Open Settings", "Settings", "Settings", emptyList()))
     }
 
     @Test fun riskyTapsAsk() {
@@ -82,6 +100,8 @@ class AgentCoreTest {
     @Test fun doneCheck() {
         val texts = listOf("Display", "Brightness level")
         assertNull(DoneCheck.check(AgentAction.Done("Settings", "Display"), "com.android.settings", "Settings", texts))
+        // The model may name the screen instead of the app.
+        assertNull(DoneCheck.check(AgentAction.Done("Display", "Display"), "com.android.settings", "Settings", texts))
         assertNull(DoneCheck.check(AgentAction.Done("com.android.settings", "brightness"), "com.android.settings", "Settings", texts))
         assertNotNull(DoneCheck.check(AgentAction.Done("Chrome", "Display"), "com.android.settings", "Settings", texts))
         assertNotNull(DoneCheck.check(AgentAction.Done("Settings", "Wi-Fi"), "com.android.settings", "Settings", texts))
@@ -189,8 +209,10 @@ class AgentLoopTest {
             """{"why":"go","action":"tap","id":4}""",
             """{"why":"there","action":"done","app":"Settings","label":"Dark theme"}"""
         ), ui).run("Open display settings")
+        // The harness sees the Display screen and ends the run before asking the model again.
         assertEquals(RunStatus.DONE, state.status)
-        assertEquals(3, state.steps)
+        assertEquals(2, state.steps)
+        assertEquals("The screen shows \"display\"", state.reason)
         assertEquals("com.android.settings", state.appPackage)
         assertTrue(ui.statuses.contains("tapping Display, step 2"))
     }

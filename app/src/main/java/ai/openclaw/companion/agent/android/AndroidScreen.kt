@@ -42,10 +42,18 @@ class AndroidScreen(private val context: Context) : AgentScreen {
             nodes = emptyList()
             return AgentScreen.Snapshot(pkg, label, emptyList(), emptyList(), null, blocked, signature(pkg, emptyList(), emptyList()))
         }
-        val read = mutableListOf<AccessibilityNodeInfo>()
-        val full = service.dumpUiMap(nodes = read)
+        var read = mutableListOf<AccessibilityNodeInfo>()
+        var full = service.dumpUiMap(nodes = read)
+        var elements = ScreenText.elements(UiTreeFilter.interactiveOnly(full))
+        // A screen that is still loading can read as empty; give it a moment before the model sees it.
+        var tries = 0
+        while (elements.isEmpty() && tries++ < 3) {
+            Thread.sleep(700)
+            read = mutableListOf()
+            full = service.dumpUiMap(nodes = read)
+            elements = ScreenText.elements(UiTreeFilter.interactiveOnly(full))
+        }
         nodes = read
-        val elements = ScreenText.elements(UiTreeFilter.interactiveOnly(full))
         val texts = ScreenText.visibleTexts(full)
         val height = ScreenCaptureManager.getScreenMetrics(context).height
         val name = ScreenText.screenName(full, fg["windowTitle"] as String?, height)

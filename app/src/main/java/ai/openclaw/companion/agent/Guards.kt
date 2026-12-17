@@ -46,7 +46,8 @@ object DoneCheck {
     /** Null when done holds, otherwise why not (shown to the model on its next step). */
     fun check(done: AgentAction.Done, appPackage: String?, appLabel: String?, visibleTexts: List<String>): String? {
         val app = done.app.trim()
-        if (app.isNotEmpty() && !appMatches(app, appPackage, appLabel)) {
+        if (app.isNotEmpty() && !appMatches(app, appPackage, appLabel) &&
+            visibleTexts.none { it.equals(app, ignoreCase = true) }) {
             return "You said done in \"$app\", but the app on screen is ${appLabel ?: appPackage ?: "unknown"}."
         }
         val label = done.label.trim()
@@ -107,40 +108,84 @@ object TaskHint {
     private val STOP = setOf(
         "open", "show", "go", "to", "the", "a", "an", "app", "apps", "settings", "setting", "screen", "page",
         "menu", "turn", "on", "off", "switch", "enable", "disable", "set", "and", "my", "me", "please", "find",
-        "tap", "in", "of", "for", "it", "then", "buka", "dan", "ke", "di", "yang", "pengaturan", "aplikasi"
+        "tap", "in", "of", "for", "it", "then", "view", "see", "check",
+        "buka", "dan", "ke", "di", "yang", "pengaturan", "aplikasi", "lihat", "nyalakan", "matikan", "aktifkan"
     )
 
-    fun words(text: String): Set<String> =
+    /** First words that make a task plain navigation ("open X", "go to X", "show X"). */
+    private val NAV = setOf("open", "go", "show", "view", "see", "buka", "lihat")
+
+    /** Words that mean the task changes something, so reaching a screen is not enough. */
+    private val CHANGE = setOf(
+        "turn", "on", "off", "enable", "disable", "switch", "set", "toggle", "add", "create", "delete", "remove",
+        "send", "type", "write", "change", "nyalakan", "matikan", "aktifkan", "hapus", "kirim", "ubah"
+    )
+
+    private fun tokens(text: String): List<String> =
         text.lowercase().split(Regex("\\s+"))
-            .map { it.trim { c -> !c.isLetterOrDigit() } }
-            .filter { it.length >= 3 && it !in STOP }
-            .map { stem(it) }
-            .toSet()
+            .map { w -> w.filter { it.isLetterOrDigit() } }
+            .filter { it.isNotEmpty() }
+
+    fun words(text: String): Set<String> =
+        tokens(text).filter { it.length >= 3 && it !in STOP }.map { stem(it) }.toSet()
 
     private fun stem(w: String) = if (w.length > 4 && w.endsWith("s")) w.dropLast(1) else w
 
-    /** A note for the model when every content word of [task] shows up in the title, a selected element or a switch. */
-    fun note(task: String, title: String?, elements: List<ScreenText.Element>): String? {
-        val wanted = words(task)
-        if (wanted.isEmpty()) return null
+    /** "on" or "off" when the task asks for a switch state, else null. */
+    private fun wantedState(task: String): String? {
+        val t = tokens(task)
+        return when {
+            t.any { it == "off" || it == "disable" || it == "matikan" } -> "off"
+            t.any { it == "on" || it == "enable" || it == "nyalakan" || it == "aktifkan" } -> "on"
+            else -> null
+        }
+    }
+
+    /** Where the task's words can show up: the title, the app, selected elements and switch states. */
+    private fun parts(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>,
+                      withSwitches: Boolean): List<String> {
+        val want = wantedState(task)
         val parts = mutableListOf<String>()
         title?.takeIf { it.isNotBlank() }?.let { parts.add("title \"$it\"") }
+        appLabel?.takeIf { it.isNotBlank() }?.let { parts.add("app \"$it\"") }
         for (e in elements) {
-            val tail = if (e.label.isEmpty()) e.line else e.line.substringAfterLast('"')
+            if (e.label.isEmpty()) continue
+            val tail = e.line.substringAfterLast('"')
             val state = when {
                 tail.contains(" on") -> "on"
                 tail.contains(" off") -> "off"
                 else -> null
             }
             when {
-                (e.kind == "switch" || e.kind == "checkbox") && state != null && e.label.isNotEmpty() ->
-                    parts.add("${e.kind} \"${e.label}\" is $state")
-                tail.contains(" selected") && e.label.isNotEmpty() -> parts.add("\"${e.label}\" is selected")
+                (e.kind == "switch" || e.kind == "checkbox") && state != null -> {
+                    // A switch only counts when it is in the state the task asks for.
+                    if (withSwitches && (want == null || want == state)) parts.add("${e.kind} \"${e.label}\" is $state")
+                }
+                tail.contains(" selected") -> parts.add("\"${e.label}\" is selected")
             }
         }
-        val seen = words(parts.joinToString(" "))
-        if (!seen.containsAll(wanted)) return null
+        return parts
+    }
+
+    /** A note for the model when every content word of [task] shows up on screen. */
+    fun note(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>): String? {
+        val wanted = words(task)
+        if (wanted.isEmpty()) return null
+        val parts = parts(task, title, appLabel, elements, withSwitches = true)
+        if (!words(parts.joinToString(" ")).containsAll(wanted)) return null
         val matching = parts.filter { p -> words(p).any { it in wanted } }
         return "This screen matches your task: ${matching.joinToString("; ")}. If the task is finished, reply done."
+    }
+
+    /**
+     * True when [task] is plain navigation ("open battery settings") and the title, app or a
+     * selected tab already shows every content word, so the harness can end the run as done.
+     */
+    fun reached(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>): Boolean {
+        val t = tokens(task)
+        if (t.isEmpty() || t.first() !in NAV || t.any { it in CHANGE }) return false
+        val wanted = words(task)
+        if (wanted.isEmpty() || title.isNullOrBlank()) return false
+        return words(parts(task, title, appLabel, elements, withSwitches = false).joinToString(" ")).containsAll(wanted)
     }
 }

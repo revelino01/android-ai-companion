@@ -136,10 +136,14 @@ class AgentLoop(
                 if (stopped.get()) return end(RunStatus.STOPPED, "Stopped", snap)
                 if (step >= config.maxSteps) return end(RunStatus.FAILED, "Ran out of steps (${config.maxSteps})", snap)
                 if (clock() - started > config.maxMillis) return end(RunStatus.FAILED, "Ran out of time", snap)
+                // Plain navigation that has already arrived ends here; the model isn't asked.
+                if (TaskHint.reached(task, snap.screenName, snap.appLabel, snap.elements)) {
+                    return end(RunStatus.DONE, "The screen shows \"${snap.screenName}\"", snap)
+                }
                 step++
 
                 ui.status("Thinking, step $step")
-                TaskHint.note(task, snap.screenName, snap.elements)?.let { hint ->
+                TaskHint.note(task, snap.screenName, snap.appLabel, snap.elements)?.let { hint ->
                     feedback = listOfNotNull(feedback, hint).joinToString(" ")
                 }
                 val prompt = prompts.build(
