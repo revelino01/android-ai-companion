@@ -95,6 +95,10 @@ run_task() {
   echo "Wall time: $((t1 - t0)) s"
   curl -s $API/agent/status | jq -c '.data.last | {status, reason, app, screen, steps}'
   echo "On screen now: $(adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -s ' ')"
+  if [ "$(curl -s $API/agent/status | jq -r '.data.last.status')" != done ]; then
+    echo "Screen tree at the end (interactive):"
+    curl -s "$API/ui?filter=interactive" | jq -c '.' | head -c 4000; echo
+  fi
 }
 
 run_task "Open Display settings" home
