@@ -14,14 +14,33 @@ android {
         // CI passes the release number (v0.0.41 -> name "0.0.41", code 41); local builds stay dev.
         versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("appVersionName") as String?) ?: "0.0.0-dev"
+
+        // The agent's model runtime (llama.cpp, MIT), built from source by CMake.
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static")
+                // Offline builds: -PllamaDir=/path/to/llama.cpp uses a local checkout.
+                (findProperty("llamaDir") as String?)?.let { arguments += "-DCLAW_LLAMA_DIR=$it" }
+            }
+        }
     }
 
-    // standard: no native code, any CPU, MIT.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    // standard: 64-bit ARM phones and x86_64 emulators, MIT (the agent's llama.cpp is MIT too).
     // parse: adds /parse (OmniParser V2 detector + OCR), 64-bit ARM, APK distributed under AGPL-3.0.
     flavorDimensions += "parser"
     productFlavors {
         create("standard") {
             dimension = "parser"
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
         }
         create("parse") {
             dimension = "parser"
@@ -58,6 +77,13 @@ android {
 
     buildFeatures {
         viewBinding = true
+    }
+
+    packaging {
+        jniLibs {
+            // Keep native libraries uncompressed and page aligned in the APK.
+            useLegacyPackaging = false
+        }
     }
 }
 
