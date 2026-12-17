@@ -29,7 +29,20 @@ object ScreenText {
     fun elements(interactive: Map<String, Any?>, maxLines: Int = MAX_LINES): List<Element> {
         val out = mutableListOf<Element>()
         for (child in children(interactive)) collect(child, out, maxLines)
-        return out
+        return out.mapIndexed { i, e -> borrowLabel(e, out.getOrNull(i - 1)) }
+    }
+
+    /**
+     * A switch or checkbox with no label of its own (only a view id like "#switch_widget")
+     * usually sits at the end of a row whose title is the element just before it.
+     */
+    private fun borrowLabel(e: Element, before: Element?): Element {
+        if (e.kind != "switch" && e.kind != "checkbox") return e
+        if (e.label.isNotEmpty() && !e.label.startsWith("#")) return e
+        val label = before?.label?.takeIf { before.kind == "item" && it.isNotEmpty() && !it.startsWith("#") } ?: return e
+        val old = if (e.label.isEmpty()) "] ${e.kind}" else "] ${e.kind} \"${e.label}\""
+        val line = e.line.replaceFirst(old, "] ${e.kind} \"$label\"")
+        return e.copy(label = label, line = line)
     }
 
     private fun collect(node: Map<String, Any?>, out: MutableList<Element>, maxLines: Int) {

@@ -123,6 +123,10 @@ class AgentLoop(
         var badReplies = 0
         var stuck = 0
         var step = 0
+        // What the last action was and whether it did anything, and the recent actions, to catch loops.
+        var lastKey: String? = null
+        var lastOutcome: String? = null
+        val recent = ArrayDeque<String>()
 
         fun end(status: RunStatus, reason: String, at: AgentScreen.Snapshot?) =
             finish(task, status, reason, at, step, runId)
@@ -135,6 +139,9 @@ class AgentLoop(
                 step++
 
                 ui.status("Thinking, step $step")
+                TaskHint.note(task, snap.screenName, snap.elements)?.let { hint ->
+                    feedback = listOfNotNull(feedback, hint).joinToString(" ")
+                }
                 val prompt = prompts.build(
                     PromptBuilder.Input(
                         task = task,
@@ -234,6 +241,25 @@ class AgentLoop(
                 }
                 badReplies = 0
 
+                val key = action.describe(target?.label)
+                val outcome0 = lastOutcome
+                if (key == lastKey && outcome0 != null && action !is AgentAction.Wait) {
+                    // The same action again right after it failed or did nothing: don't do it again.
+                    log(action, null, null, false, null, "Repeated: $outcome0")
+                    if (++stuck >= config.maxStuck) return end(RunStatus.FAILED, "Stuck: kept repeating $key", snap)
+                    feedback = "You just did \"$key\" and it $outcome0. Choose a different action."
+                    continue
+                }
+                recent.addLast(key)
+                while (recent.size > 8) recent.removeFirst()
+                // Scrolling, waiting and going back can rightly repeat; a tap or open 4 times in 8 is a loop.
+                val loops = action is AgentAction.Tap || action is AgentAction.Type || action is AgentAction.Open
+                val repeats = if (loops) recent.count { it == key } else 0
+                if (repeats >= 4) {
+                    log(action, null, null, false, null, "Repeated $repeats times")
+                    return end(RunStatus.FAILED, "Going in circles: \"$key\" $repeats times", snap)
+                }
+
                 if (config.confirmRisky) {
                     val question = RiskCheck.confirmQuestion(action, target?.label, snap.appLabel)
                     if (question != null) {
@@ -264,8 +290,14 @@ class AgentLoop(
                     changed == false -> "nothing changed"
                     else -> result.detail.ifBlank { "ok" }
                 }
-                history.addLast("${action.describe(target?.label)} -> $outcome")
+                history.addLast("$key -> $outcome")
                 while (history.size > config.historySize) history.removeFirst()
+                lastKey = key
+                lastOutcome = when {
+                    !result.ok -> "failed (${result.detail})"
+                    changed == false && action !is AgentAction.Wait -> "changed nothing"
+                    else -> null
+                }
 
                 stuck = if (changed == false || !result.ok) stuck + 1 else 0
                 if (stuck >= config.maxStuck) {
@@ -273,6 +305,9 @@ class AgentLoop(
                     return end(RunStatus.FAILED, "Stuck: the last $stuck actions didn't change the screen", snap)
                 }
                 if (stuck >= 2) feedback = "Your last $stuck actions didn't change the screen. Try something different."
+                if (repeats == 3) {
+                    feedback = listOfNotNull(feedback, "You have done \"$key\" 3 times. If the task is finished, reply done; if not, try something else.").joinToString(" ")
+                }
 
                 snap = screen.snapshot()
             }

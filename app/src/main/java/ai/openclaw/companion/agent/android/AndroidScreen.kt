@@ -29,6 +29,9 @@ class AndroidScreen(private val context: Context) : AgentScreen {
     private fun service(): ClawAccessibilityService =
         ClawAccessibilityService.instance ?: throw IllegalStateException("Claw's accessibility service is off")
 
+    /** The app the last open action launched. */
+    private var opened: AppMatch.App? = null
+
     override fun snapshot(): AgentScreen.Snapshot {
         val service = service()
         val fg = service.foreground()
@@ -76,7 +79,7 @@ class AndroidScreen(private val context: Context) : AgentScreen {
                 Thread.sleep(1500)
                 true to "waited"
             }
-            is AgentAction.Open -> open(service, action.app)
+            is AgentAction.Open -> { opened = null; open(service, action.app) }
             else -> return AgentScreen.Result(false, "Not an action on the screen")
         }
         if (!ok) {
@@ -84,6 +87,11 @@ class AndroidScreen(private val context: Context) : AgentScreen {
             return AgentScreen.Result(false, why, service.activePackage())
         }
         val after = settle(if (action is AgentAction.Open) 1200L else 350L)
+        val app = opened
+        if (action is AgentAction.Open && app != null && app.packageName == before.appPackage && after == before.signature) {
+            return AgentScreen.Result(false, "${app.label} is already open on this screen. Use the elements on the screen",
+                service.activePackage(), after)
+        }
         return AgentScreen.Result(true, detail, service.activePackage(), after)
     }
 
@@ -132,12 +140,11 @@ class AndroidScreen(private val context: Context) : AgentScreen {
                 "No app called \"$query\". Similar: " + close.joinToString(", ") { "${it.label} (${it.packageName})" }
             }
         }
-        if (app.packageName == service.foreground()["package"]) {
-            return false to "${app.label} is already open. Use the elements on the screen, or back"
-        }
+        opened = app
         AccessGate.launchBlocked(context, app.packageName)?.let { return false to it }
         val intent = pm.getLaunchIntentForPackage(app.packageName) ?: return false to "${app.label} can't be opened"
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Back to the app's first screen, like a fresh start, but without clearing its task.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         ClawAccessibilityService.noteAction()
         return try {
             service.startActivity(intent)

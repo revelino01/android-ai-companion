@@ -45,6 +45,31 @@ class AgentCoreTest {
         assertEquals(listOf("[4] button \"Display\"", "[5] switch \"Wi-Fi\" on", "[6] field \"Search 'settings'\""), lines)
     }
 
+    @Test fun unlabeledSwitchBorrowsTheRowLabel() {
+        val tree = mapOf(
+            "id" to 0, "className" to "android.widget.FrameLayout", "children" to listOf(
+                mapOf("id" to 20, "className" to "android.widget.LinearLayout", "label" to "Use Dark theme", "clickable" to true),
+                mapOf("id" to 24, "className" to "android.widget.Switch", "viewId" to "android:id/switch_widget", "checked" to true)
+            )
+        )
+        val lines = ScreenText.elements(tree).map { it.line }
+        assertEquals(listOf("[20] item \"Use Dark theme\"", "[24] switch \"Use Dark theme\" on"), lines)
+    }
+
+    @Test fun taskHint() {
+        fun el(line: String, kind: String, label: String) = ScreenText.Element(1, kind, label, line)
+        val sw = listOf(el("[24] switch \"Use Dark theme\" on", "switch", "Use Dark theme"))
+        val hint = TaskHint.note("Turn on dark theme", "Dark theme", sw)
+        assertNotNull(hint)
+        assertTrue(hint!!.contains("switch \"Use Dark theme\" is on"))
+        assertNotNull(TaskHint.note("Open Display settings", "Display", emptyList()))
+        assertNotNull(TaskHint.note("Go to the home screen", "Home", emptyList()))
+        assertNull(TaskHint.note("Open Display settings", "Settings", emptyList()))
+        assertNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", emptyList()))
+        val tab = listOf(el("[24] tab \"Alarm\" selected", "tab", "Alarm"))
+        assertNotNull(TaskHint.note("Open the Clock app and show the alarms", "Clock", tab))
+    }
+
     @Test fun riskyTapsAsk() {
         assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Send", "WhatsApp"))
         assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Hapus chat", null))
@@ -204,7 +229,16 @@ class AgentLoopTest {
         val state = loop(screen, FakeModel(*Array(10) { """{"why":"","action":"scroll","direction":"down"}""" })).run("x")
         assertEquals(RunStatus.FAILED, state.status)
         assertTrue(state.reason.startsWith("Stuck"))
-        assertEquals(4, screen.performed.size)
+        // After the first scroll changed nothing, the same scroll isn't done again.
+        assertEquals(1, screen.performed.size)
+    }
+
+    @Test fun goingInCirclesEnds() {
+        val screen = FakeScreen("settings")
+        val replies = Array(12) { i -> if (i % 2 == 0) """{"why":"","action":"tap","id":4}""" else """{"why":"","action":"back"}""" }
+        val state = loop(screen, FakeModel(*replies)).run("x")
+        assertEquals(RunStatus.FAILED, state.status)
+        assertTrue(state.reason, state.reason.startsWith("Going in circles"))
     }
 
     @Test fun capsSteps() {

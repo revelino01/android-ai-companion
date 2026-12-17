@@ -95,3 +95,52 @@ object AppMatch {
         }.sortedBy { it.label.length }.take(max)
     }
 }
+
+
+/**
+ * Points out when the screen already looks like the task's result, because a small model
+ * often keeps going after it got there. Generic: it compares the task's words with the
+ * screen title, selected elements and switches; nothing per app.
+ */
+object TaskHint {
+
+    private val STOP = setOf(
+        "open", "show", "go", "to", "the", "a", "an", "app", "apps", "settings", "setting", "screen", "page",
+        "menu", "turn", "on", "off", "switch", "enable", "disable", "set", "and", "my", "me", "please", "find",
+        "tap", "in", "of", "for", "it", "then", "buka", "dan", "ke", "di", "yang", "pengaturan", "aplikasi"
+    )
+
+    fun words(text: String): Set<String> =
+        text.lowercase().split(Regex("\\s+"))
+            .map { it.trim { c -> !c.isLetterOrDigit() } }
+            .filter { it.length >= 3 && it !in STOP }
+            .map { stem(it) }
+            .toSet()
+
+    private fun stem(w: String) = if (w.length > 4 && w.endsWith("s")) w.dropLast(1) else w
+
+    /** A note for the model when every content word of [task] shows up in the title, a selected element or a switch. */
+    fun note(task: String, title: String?, elements: List<ScreenText.Element>): String? {
+        val wanted = words(task)
+        if (wanted.isEmpty()) return null
+        val parts = mutableListOf<String>()
+        title?.takeIf { it.isNotBlank() }?.let { parts.add("title \"$it\"") }
+        for (e in elements) {
+            val tail = if (e.label.isEmpty()) e.line else e.line.substringAfterLast('"')
+            val state = when {
+                tail.contains(" on") -> "on"
+                tail.contains(" off") -> "off"
+                else -> null
+            }
+            when {
+                (e.kind == "switch" || e.kind == "checkbox") && state != null && e.label.isNotEmpty() ->
+                    parts.add("${e.kind} \"${e.label}\" is $state")
+                tail.contains(" selected") && e.label.isNotEmpty() -> parts.add("\"${e.label}\" is selected")
+            }
+        }
+        val seen = words(parts.joinToString(" "))
+        if (!seen.containsAll(wanted)) return null
+        val matching = parts.filter { p -> words(p).any { it in wanted } }
+        return "This screen matches your task: ${matching.joinToString("; ")}. If the task is finished, reply done."
+    }
+}
