@@ -41,12 +41,18 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/settings/secure` | GET/POST/DELETE | Secure settings — requires `WRITE_SECURE_SETTINGS` via ADB |
 | `/settings/global` | GET/POST/DELETE | Global settings — requires `WRITE_SECURE_SETTINGS` via ADB |
 | `/stop` | POST | Stop foreground service remotely |
+| `/agent/run` | POST | Give the on-device agent a task (`{"task":"open Display settings"}`); answers at once |
+| `/agent/status` | GET | What the agent is doing, its question if it has one, and how the last task ended |
+| `/agent/answer` | POST | Answer the agent's question before a risky tap (`{"yes":true}`) |
+| `/agent/stop` | POST | Stop the agent's task |
 
 **App access** (in the app): block chosen apps or allow only chosen apps, and switch off SMS, contacts, call log, notifications, clipboard or settings changes. Every port obeys it at once and answers `403` (or status `4` on the binary ports) for anything off limits. Back, home and recents always work. While app limits are on, the API can't use Claw Companion's own screens.
 
+**On-device agent** (in the app): a small model (Qwen3.5-2B by default) runs inside Claw Companion through llama.cpp and does short tasks on the phone, one at a time. Tap the floating bubble, type a task, and watch its status line; Stop ends it. It asks before tapping anything that sends, pays or deletes. When a task ends it writes `agent/state/last.json` (and a screenshot unless it finished) and stops. See [docs/agent-loop.md](docs/agent-loop.md).
+
 ## Setup
 
-1. Install one APK from [Releases](https://github.com/revelino01/claw-companion/releases): `ai-companion-vX.Y.Z.apk` (small, any CPU), or `ai-companion-vX.Y.Z-parse.apk` if you want `/parse` (64-bit ARM). Switching between them may need an uninstall first.
+1. Install one APK from [Releases](https://github.com/revelino01/claw-companion/releases): `ai-companion-vX.Y.Z.apk` (64-bit ARM or x86), or `ai-companion-vX.Y.Z-parse.apk` if you want `/parse` (64-bit ARM). Switching between them may need an uninstall first.
 2. Enable **Accessibility Service** for AI Companion.
 3. Enable **Notification Access** for AI Companion.
 4. Enable **Draw Over Other Apps** (Overlay).
@@ -185,10 +191,12 @@ python tools/export_icon_detect.py
 
 | APK | `/parse` | CPU | License |
 |-----|----------|-----|---------|
-| `ai-companion-vX.Y.Z.apk` | No (returns 501) | Any | MIT |
+| `ai-companion-vX.Y.Z.apk` | No (returns 501) | arm64-v8a, x86_64 | MIT |
 | `ai-companion-vX.Y.Z-parse.apk` | Yes | arm64-v8a | AGPL-3.0 |
 
 The export step above is only needed for the `-parse` build.
+
+Both APKs build llama.cpp (pinned in `app/src/main/cpp/CMakeLists.txt`) with the NDK, so a build needs the NDK and CMake 3.22.1 from the Android SDK and network access to GitHub. Pass `-PllamaDir=/path/to/llama.cpp` to build from a local checkout instead. The agent's model file is not in the APK; see [docs/agent-loop.md](docs/agent-loop.md).
 
 ## License
 

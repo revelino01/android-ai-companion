@@ -334,6 +334,15 @@ Runs a short, fixed sequence of steps in one call. For sequences that need no lo
 
 ---
 
+### On-device agent: `/agent/run`, `/agent/status`, `/agent/answer`, `/agent/stop`
+The app's own agent (a small local model) can take a task from the API too. Only one task runs at a time.
+- `POST /agent/run` `{"task": "open Display settings"}` starts a task and answers at once with the status below. `400` with no task, `503` without accessibility, `409` while a task runs.
+- `GET /agent/status` answers `{phase, status, task, question, modelLoaded, last}`. `phase` is `idle`, `loading`, `running` or `confirm`. `question` is set while the agent waits for a yes before a risky tap. `last` is the last task's result file: `{task, status, reason, app, screen, labels, steps, screenshot, at, runId}`, where `status` is `done`, `failed`, `needs_input` or `stopped`.
+- `POST /agent/answer` `{"yes": true}` answers that question (`409` if none is waiting).
+- `POST /agent/stop` stops the task.
+
+The agent's floating panel never shows in `/ui`, `/parse` or `/screenshot`. It can still show in the frame stream on port 18791.
+
 ## 5. Device Utilities
 
 ### `GET /notifications`
