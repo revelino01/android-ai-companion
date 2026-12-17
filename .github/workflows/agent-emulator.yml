@@ -1,0 +1,90 @@
+name: Agent emulator test
+
+# Runs the in-app agent with the base Qwen3.5-2B model on an x86_64 Android 14 emulator.
+# Only runs on pushes to this test branch.
+on:
+  push:
+    branches: [test/agent-emulator]
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      MODEL_REPO: unsloth/Qwen3.5-2B-GGUF
+      MODEL_QUANT: Q4_0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Generate Gradle Wrapper
+        run: gradle wrapper --gradle-version 8.11.1
+
+      - name: Build debug APK
+        run: |
+          ./gradlew assembleStandardDebug
+          cp app/build/outputs/apk/standard/debug/*.apk app.apk
+          unzip -l app.apk | grep -E 'lib/.*\.so$'
+
+      - name: Cache model
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: model
+          key: model-${{ env.MODEL_REPO }}-${{ env.MODEL_QUANT }}
+
+      - name: Download model
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p model
+          FILE=$(curl -sfL "https://huggingface.co/api/models/$MODEL_REPO" | jq -r '.siblings[].rfilename' | grep -i -- "-${MODEL_QUANT}\.gguf$" | head -1)
+          if [ -z "$FILE" ]; then curl -sL "https://huggingface.co/api/models/$MODEL_REPO" | jq -r '.siblings[].rfilename'; exit 1; fi
+          echo "Model file: $FILE"
+          curl -sfL -o model/model.gguf "https://huggingface.co/$MODEL_REPO/resolve/main/$FILE"
+          echo "$FILE" > model/name.txt
+
+      - name: Model
+        run: ls -l model; cat model/name.txt
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+
+      - name: Run tasks on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 6144M
+          disk-size: 8000M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash tools/agent_emulator_test.sh app.apk model/model.gguf out
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-emulator-results
+          path: out
+          if-no-files-found: warn
