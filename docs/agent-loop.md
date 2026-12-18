@@ -12,7 +12,7 @@ Claw Companion can run a small language model inside the app and use it to do sh
 There is no chat history. Every prompt holds only:
 
 - the rules (fixed, in `PromptBuilder.DEFAULT_RULES`);
-- the general note `notes/_system.md` and the note for the app on screen `notes/<package>.md`;
+- the general note `notes/_system.md`, up to two skills whose `use_when` words the task mentions (`notes/skill-<name>.md`), and the note for the app on screen `notes/<package>.md`;
 - the last task's result (`state/last.json`), marked as possibly unrelated;
 - the current screen as a numbered list of interactive elements, from the same accessibility tree and `filter=interactive` that `/ui` uses;
 - the last 3 actions and what came of them.
@@ -69,4 +69,4 @@ The panel is left out of what the agent and the API see: UI tree reads skip over
 
 ## App notes
 
-Notes are Markdown files in `agent/notes/`. `_system.md` is read for every task and `<package>.md` for the app on screen. The app copies the bundled samples there on first run; edit them or add more to teach the agent an app without code. See [agent-storage.md](agent-storage.md).
+Notes are Markdown files. `_system.md` is read for every task, `<package>.md` for the app on screen, and `skill-<name>.md` skills when the task mentions one of their words. Open **Notes and skills** in the Agent card to read, edit, add, import, share or delete them on the phone, or move them to a shared folder that any text editor can open. The app copies the bundled samples in on first run and never writes over your edits. See [agent-storage.md](agent-storage.md).

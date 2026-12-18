@@ -15,7 +15,8 @@ import java.io.File
  *     storage.runLog.startRun(...)
  *
  * Opening it seeds the sample notes from assets/agent/notes once each (a sample you delete or
- * edit is never put back) and marks runs left "running" by a crash as stopped.
+ * edit is never put back) and marks runs left "running" by a crash as stopped. Notes are read
+ * from wherever NotesLocation says: app storage, or a shared folder you picked.
  */
 class AgentStorage private constructor(
     val paths: AgentPaths,
@@ -28,41 +29,16 @@ class AgentStorage private constructor(
 
     companion object {
         private const val TAG = "AgentStorage"
-        private const val ASSET_NOTES = "agent/notes"
-        private const val SEEDED = ".seeded"
 
         fun open(context: Context): AgentStorage {
             val base = context.getExternalFilesDir(null) ?: context.filesDir
             val paths = AgentPaths(File(base, "agent")).ensure()
-            seedNotes(context, paths.notes)
+            val app = context.applicationContext
+            NotesLocation.seed(app)
             val log = SqliteRunLog(AndroidSqlDriver.open(paths.runsDb), harnessVersion = appVersion(context))
             val closed = log.closeUnfinished()
             if (closed > 0) Log.i(TAG, "Marked $closed unfinished run(s) as stopped")
-            return AgentStorage(paths, FileAppNotes(paths.notes), FileLastStateStore(paths), log)
-        }
-
-        private fun seedNotes(context: Context, dir: File) {
-            val names = try {
-                context.assets.list(ASSET_NOTES)?.filter { it.endsWith(".md") } ?: emptyList()
-            } catch (e: Exception) {
-                Log.w(TAG, "No sample notes in assets", e)
-                return
-            }
-            val marker = File(dir, SEEDED)
-            val done = if (marker.isFile) marker.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableSet() else mutableSetOf()
-            var changed = false
-            for (name in names) {
-                if (name in done) continue
-                val target = File(dir, name)
-                if (!target.exists()) {
-                    context.assets.open("$ASSET_NOTES/$name").use { input ->
-                        writeAtomically(target, input.readBytes())
-                    }
-                }
-                done += name
-                changed = true
-            }
-            if (changed) writeAtomically(marker, (done.sorted().joinToString("\n") + "\n").toByteArray())
+            return AgentStorage(paths, FileAppNotes({ NotesLocation.dir(app) }), FileLastStateStore(paths), log)
         }
 
         @Suppress("DEPRECATION")

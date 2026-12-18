@@ -34,8 +34,15 @@ data class AppNote(
     val howTo: List<String>,
     val learned: List<LearnedLine>,
     val otherSections: List<NoteSection>,
-    val text: String
+    val text: String,
+    /** A skill's name (`skill:` line), for notes that aren't about one app. */
+    val skill: String? = null,
+    /** A skill's trigger words (`use_when:` line, comma separated). */
+    val useWhen: List<String> = emptyList()
 ) {
+    /** A skill note (skill-<name>.md) rather than an app note. */
+    val isSkill: Boolean get() = skill != null || NoteNames.isSkill(packageName)
+
     val sha256: String by lazy { sha256Hex(text) }
 
     /** "package@first 12 hex of sha256", for the run log's notes list. */
@@ -49,7 +56,7 @@ data class AppNote(
      */
     fun promptText(maxChars: Int, screen: String? = null): String {
         require(maxChars > 0) { "maxChars must be positive" }
-        val head = buildString {
+        val head = if (isSkill) "[Skill: ${skill ?: title ?: packageName}]" else buildString {
             append("[Notes: ")
             append(title ?: packageName)
             if (title != null && packageName != AppNotes.SYSTEM) append(" (").append(packageName).append(')')
@@ -146,7 +153,9 @@ data class AppNote(
                 howTo = howTo,
                 learned = learned,
                 otherSections = other,
-                text = text
+                text = text,
+                skill = header["skill"]?.takeIf { it.isNotEmpty() },
+                useWhen = header["use_when"]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
             )
         }
 

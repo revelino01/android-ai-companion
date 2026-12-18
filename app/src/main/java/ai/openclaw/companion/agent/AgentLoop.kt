@@ -1,6 +1,7 @@
 package ai.openclaw.companion.agent
 
 import ai.openclaw.companion.agent.store.AppNotes
+import ai.openclaw.companion.agent.store.SkillMatch
 import ai.openclaw.companion.agent.store.LastState
 import ai.openclaw.companion.agent.store.LastStateStore
 import ai.openclaw.companion.agent.store.RunLog
@@ -97,6 +98,9 @@ class AgentLoop(
         val historySize: Int = 3,
         val generalNoteChars: Int = 1500,
         val appNoteChars: Int = 2500,
+        /** Room for skills picked by the task's words, shared by up to [maxSkills] of them. */
+        val skillChars: Int = 1200,
+        val maxSkills: Int = 2,
         /** Give up after this many replies in a row that can't be used. */
         val maxBadReplies: Int = 3,
         /** Give up after this many actions in a row that left the screen as it was. */
@@ -120,8 +124,14 @@ class AgentLoop(
         val started = clock()
         val previous = try { lastState?.read() } catch (e: Exception) { null }
         var snap = screen.snapshot()
+        // Skills are picked once from the task's words, so they stay put for the whole run.
+        val skills = try { SkillMatch.pick(task, notes?.skills() ?: emptyList(), config.maxSkills) } catch (e: Exception) { emptyList() }
+        val skillNote = skills.takeIf { it.isNotEmpty() }?.let { list ->
+            val each = config.skillChars / list.size - 2
+            list.joinToString("\n\n") { it.promptText(each.coerceAtLeast(80)) }
+        }
         val runId = try {
-            runLog?.startRun(task, snap.appPackage, model.name, noteRefs(snap.appPackage))
+            runLog?.startRun(task, snap.appPackage, model.name, noteRefs(snap.appPackage) + skills.map { it.ref })
         } catch (e: Exception) { null }
 
         val history = ArrayDeque<String>()
@@ -197,7 +207,8 @@ class AgentLoop(
                         maxSteps = config.maxSteps,
                         feedback = feedback,
                         screenName = snap.screenName,
-                        progress = progress
+                        progress = progress,
+                        skillNote = skillNote
                     )
                 )
                 feedback = null

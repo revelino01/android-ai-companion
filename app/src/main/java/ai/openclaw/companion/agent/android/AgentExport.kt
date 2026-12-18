@@ -48,9 +48,12 @@ object AgentExport {
             File(tmp, "runs.db-wal").takeIf { it.isFile && it.length() > 0 }?.let { items += it.name to it }
             if (paths.lastJson.isFile) items += "last.json" to paths.lastJson
             if (paths.lastJpg.isFile) items += "last.jpg" to paths.lastJpg
-            paths.notes.listFiles { f -> f.isFile && f.name.endsWith(".md") }
-                ?.sortedBy { it.name }
-                ?.forEach { items += "notes/${it.name}" to it }
+            // From wherever the notes are kept now: app storage or the shared folder.
+            val notes = File(tmp, "notes").apply { mkdirs() }
+            val dir = ai.openclaw.companion.agent.store.NotesLocation.dir(app)
+            dir.names().filter { ai.openclaw.companion.agent.store.NoteNames.isNote(it) }.forEach { name ->
+                dir.read(name)?.let { text -> items += "notes/$name" to File(notes, name).also { it.writeText(text) } }
+            }
             val logcat = File(tmp, "logcat.txt").also { writeLogcat(it) }
             items += "logcat.txt" to logcat
             val info = File(tmp, "info.txt").also { it.writeText(info(app)) }

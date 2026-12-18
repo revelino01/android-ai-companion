@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NoteEditActivity's Share button: one note copied to cache/shared-notes/ at a time. -->
+<paths>
+    <cache-path name="notes" path="shared-notes/" />
+</paths>

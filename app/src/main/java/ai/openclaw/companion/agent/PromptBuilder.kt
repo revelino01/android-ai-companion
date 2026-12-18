@@ -9,14 +9,15 @@ import ai.openclaw.companion.agent.store.LastState
  * steps: [Prompt.prefix] (rules and notes) stays the same while the app on screen stays the
  * same; [Prompt.suffix] (task, last state, recent actions, the screen) changes every step.
  *
- * Inside a task the prompt holds only: the rules, the general note, the note for the app on
+ * Inside a task the prompt holds only: the rules, the general note, skills the task mentions, the note for the app on
  * screen, the last-state file, the current screen (interactive elements) and the last few
  * actions. Nothing else carries over; each task is a fresh, short conversation.
  */
 class PromptBuilder(
     private val rules: String = DEFAULT_RULES,
     private val maxGeneralNote: Int = 1500,
-    private val maxAppNote: Int = 2500
+    private val maxAppNote: Int = 2500,
+    private val maxSkills: Int = 1200
 ) {
 
     data class Prompt(val prefix: String, val suffix: String) {
@@ -39,13 +40,18 @@ class PromptBuilder(
         /** The screen's title, when one can be found. */
         val screenName: String? = null,
         /** What the harness already did for the task, and what is left (shown every step). */
-        val progress: String? = null
+        val progress: String? = null,
+        /** Skill notes whose use_when words the task mentions, already cut to fit. */
+        val skillNote: String? = null
     )
 
     fun build(input: Input): Prompt {
         val system = StringBuilder(rules.trim())
         input.generalNote?.trim()?.takeIf { it.isNotEmpty() }?.let {
             system.append("\n\n# General note\n").append(clip(it, maxGeneralNote))
+        }
+        input.skillNote?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            system.append("\n\n# Skills for this task\n").append(clip(it, maxSkills))
         }
         val pkg = input.appPackage
         input.appNote?.trim()?.takeIf { it.isNotEmpty() && pkg != null }?.let {

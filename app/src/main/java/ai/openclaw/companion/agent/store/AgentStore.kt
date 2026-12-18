@@ -37,7 +37,10 @@ enum class RunStatus(val wire: String) {
 // Notes
 // ---------------------------------------------------------------------------------------------
 
-/** Per-app markdown notes in agent/notes/, picked by the exact package name Claw reports. */
+/**
+ * Markdown notes: one per app, picked by the exact package name Claw reports, plus skills that
+ * any app can use. They live in agent/notes/ or a shared folder you pick (see NotesLocation).
+ */
 interface AppNotes {
     /** The shared note (_system.md): back, home, recents, search, common dialogs. */
     fun system(): AppNote?
@@ -54,6 +57,9 @@ interface AppNotes {
 
     /** Package names that have a note (without _system). */
     fun packages(): List<String>
+
+    /** Skill notes (skill-<name>.md): not tied to an app, picked by their use_when words. */
+    fun skills(): List<AppNote> = emptyList()
 
     companion object {
         const val SYSTEM = "_system"

@@ -324,6 +324,18 @@ class AgentLoopTest {
         assertEquals(RunStatus.FAILED, state.status)
     }
 
+    @Test fun skillTheTaskMentionsIsInThePrompt() {
+        val dir = java.nio.file.Files.createTempDirectory("skills").toFile()
+        java.io.File(dir, "skill-dark-mode.md").writeText("---\nskill: Dark mode\nuse_when: dark theme\n---\n## How to\n- Display, then Dark theme switch\n")
+        java.io.File(dir, "skill-alarm.md").writeText("---\nskill: Alarm\nuse_when: alarm\n---\n## How to\n- Clock app\n")
+        val model = FakeModel("""{"why":"","action":"ask","question":"Which?"}""")
+        AgentLoop(FakeScreen("settings"), model, FakeUi(true), ai.openclaw.companion.agent.store.FileAppNotes(dir), null, null)
+            .run("Turn on dark theme")
+        assertTrue(model.prompts[0].contains("# Skills for this task\n[Skill: Dark mode]"))
+        assertTrue(model.prompts[0].contains("Display, then Dark theme switch"))
+        assertFalse(model.prompts[0].contains("Clock app"))
+    }
+
     @Test fun badIdGetsFeedback() {
         val model = FakeModel(
             """{"why":"","action":"tap","id":99}""",

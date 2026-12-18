@@ -89,6 +89,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.agentModelBtn).setOnClickListener {
             pickModel.launch(arrayOf("*/*"))
         }
+        findViewById<Button>(R.id.agentNotesBtn).setOnClickListener {
+            startActivity(Intent(this, ai.openclaw.companion.agent.ui.NotesActivity::class.java))
+        }
         if (BuildConfig.DEBUG) {
             findViewById<Button>(R.id.agentExportBtn).apply {
                 visibility = View.VISIBLE

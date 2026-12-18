@@ -564,6 +564,19 @@
                         app:strokeColor="@color/surface_outline" />
                 </LinearLayout>
 
+                <!-- Opens the agent's notes and skills to view, edit, add or share. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/agentNotesBtn"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Notes and skills"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary"
+                    app:cornerRadius="17dp"
+                    app:strokeColor="@color/surface_outline" />
+
                 <!-- Debug builds only: copies runs.db, last.json, notes and logs to Downloads. -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/agentExportBtn"

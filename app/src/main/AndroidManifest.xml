@@ -49,6 +49,31 @@
             android:label="App access"
             android:theme="@style/Theme.ClawCompanion" />
 
+        <!-- The agent's notes and skills: list, edit, import, shared folder -->
+        <activity
+            android:name=".agent.ui.NotesActivity"
+            android:exported="false"
+            android:label="Notes and skills"
+            android:theme="@style/Theme.ClawCompanion" />
+
+        <activity
+            android:name=".agent.ui.NoteEditActivity"
+            android:exported="false"
+            android:label="Edit note"
+            android:theme="@style/Theme.ClawCompanion"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Shares one note as a .md file from the editor -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.notes"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/note_share_paths" />
+        </provider>
+
         <!-- Foreground Service (keeps HTTP server alive) -->
         <service
             android:name=".service.ClawForegroundService"
