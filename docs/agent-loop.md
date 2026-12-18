@@ -42,6 +42,8 @@ The model must answer with one of these; a GBNF grammar (`ActionGrammar.kt`) mak
 - **Stuck:** if the screen doesn't change for 2 actions, the model is told; at 4 the task fails.
 - **Bad replies:** a wrong element id or a bad reply is fed back; 3 bad replies in a row end the task.
 - **App access** limits apply as for the API.
+- **Opening the task's app:** a task that starts "Open X and ..." (or "Buka X lalu ...") has the harness open X itself when X is an installed app's exact name or package, before the model is asked. The model then sees "X is open. What's left of the task: ..." on every step. "Open X" alone ends as done once X is on screen. A page name such as "Display settings" isn't an app, so it is left to the model.
+- **Opens that can't be right:** opening the app already on screen is refused (it only restarts the app), and so is opening another app while in the task's app, unless the rest of the task itself says to open one. Both count as bad replies.
 
 ## Result file
 

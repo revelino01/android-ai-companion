@@ -89,6 +89,21 @@ object AppMatch {
         return apps.filter { it.packageName.lowercase().contains(compact) }.minByOrNull { it.packageName.length }
     }
 
+    /**
+     * Like [pick], but only an exact package, an exact name or the same name words ("the Clock app"
+     * is "Clock"), never a name that merely starts with or contains the query. For the harness's own
+     * opens, where a loose guess would open the wrong app without the model ever choosing it.
+     */
+    fun pickExact(query: String, apps: List<App>): App? {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return null
+        apps.firstOrNull { it.packageName.lowercase() == q }?.let { return it }
+        apps.firstOrNull { it.label.trim().lowercase() == q }?.let { return it }
+        val qWords = nameWords(q)
+        if (qWords.isEmpty()) return null
+        return apps.filter { nameWords(it.label) == qWords }.minByOrNull { it.label.length }
+    }
+
     private val NOISE = setOf("com", "android", "google", "app", "apps", "the", "org", "net", "open")
 
     /** The words of an app name without filler, for matching names that differ only by "Google", "app" and the like. */
@@ -127,6 +142,44 @@ object TaskHint {
 
     /** First words that make a task plain navigation ("open X", "go to X", "show X"). */
     private val NAV = setOf("open", "go", "show", "view", "see", "buka", "lihat")
+
+    /** First words of a task that opens an app ("open YouTube and ..."). */
+    private val OPEN = setOf("open", "launch", "buka")
+
+    /** Where the app's name ends in "open X and ...", "open X, then ...", "buka X lalu ...". */
+    private val SPLIT = Regex(
+        """\s*(?:,|;|&|\band then\b|\band\b|\bthen\b|\bto\b|\blalu\b|\bdan\b|\bkemudian\b|\bterus\b)\s*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val JOIN = setOf("and", "then", "to", "lalu", "dan", "kemudian", "terus")
+
+    /** [app] as the task names it, and [rest], what is left of the task once it is open (may be empty). */
+    data class OpenPart(val app: String, val rest: String)
+
+    /**
+     * Splits "Open YouTube and show Subscriptions" into the app ("YouTube") and the rest
+     * ("show Subscriptions"). Null unless the task starts with an open verb. The app part is only
+     * what the task says; whether it names an installed app is for [AppMatch.pickExact] to say.
+     */
+    fun openPart(task: String): OpenPart? {
+        val m = Regex("""^\s*(\S+)\s+(.+)$""", RegexOption.DOT_MATCHES_ALL).find(task.trim()) ?: return null
+        if (m.groupValues[1].lowercase() !in OPEN) return null
+        val tail = m.groupValues[2].trim()
+        val split = SPLIT.find(tail)
+        val app = (if (split != null) tail.substring(0, split.range.first) else tail).trim().trimEnd('.', '!', '?')
+        var rest = if (split != null) tail.substring(split.range.last + 1).trim().trimEnd('.', '!') else ""
+        // ", then ..." or "and then ...": drop the joining words left at the start.
+        while (true) {
+            val first = rest.substringBefore(' ').lowercase()
+            if (first !in JOIN || first == rest.lowercase()) break
+            rest = rest.substringAfter(' ').trim()
+        }
+        return if (app.isEmpty()) null else OpenPart(app, rest)
+    }
+
+    /** True when [rest] itself opens an app ("open Termux"), so opening a second app is part of the task. */
+    fun opensAnotherApp(rest: String): Boolean = tokens(rest).firstOrNull()?.let { it in OPEN } == true
 
     /** Words that mean the task changes something, so reaching a screen is not enough. */
     private val CHANGE = setOf(
@@ -212,8 +265,8 @@ object TaskHint {
     }
 
     /**
-     * True when a navigation task ("open X ...") just opened an app whose name isn't in the task,
-     * e.g. the Google app for "Open Play Store and search for Termux". Apps named only by filler
+     * True when a navigation task ("open X ...") just opened an app other than X, e.g. the Google
+     * app, or Termux, for "Open Play Store and search for Termux". Apps named only by filler
      * ("Settings") never count as other.
      */
     fun openedOtherApp(task: String, openedLabel: String?): Boolean {
@@ -221,6 +274,9 @@ object TaskHint {
         if (t.isEmpty() || t.first() !in NAV || openedLabel.isNullOrBlank()) return false
         val all = words(openedLabel)
         val app = (all - BRAND).ifEmpty { all }
-        return app.isNotEmpty() && !words(task).containsAll(app)
+        if (app.isEmpty()) return false
+        // In "open X and ...", only X is the app; the rest may name what to search for ("Termux").
+        val named = openPart(task)?.let { p -> words(p.app).takeIf { it.isNotEmpty() } } ?: words(task)
+        return !named.containsAll(app)
     }
 }

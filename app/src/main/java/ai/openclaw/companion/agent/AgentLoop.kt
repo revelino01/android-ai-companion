@@ -45,6 +45,12 @@ interface AgentScreen {
 
     /** A JPEG of the screen (without the agent's own panel), or null. */
     fun screenshotJpeg(): ByteArray?
+
+    /**
+     * The installed app [name] means, or null when none (or when the screen can't tell).
+     * [exact] allows only an exact package, name or the same name words (see [AppMatch.pickExact]).
+     */
+    fun findApp(name: String, exact: Boolean): AppMatch.App? = null
 }
 
 /** The model: one reply per call. */
@@ -129,11 +135,36 @@ class AgentLoop(
         val recent = ArrayDeque<String>()
         // Label of the element the last action tapped, when that tap changed the screen.
         var tapped: String? = null
+        // "Open X and ...": the harness opens X itself, so the model only does the rest.
+        val openPart = TaskHint.openPart(task)
+        val taskApp = openPart?.let { p -> try { screen.findApp(p.app, exact = true) } catch (e: Exception) { null } }
+        // Shown with every step once the harness has opened the task's app: what is left to do.
+        var progress: String? = null
 
         fun end(status: RunStatus, reason: String, at: AgentScreen.Snapshot?) =
             finish(task, status, reason, at, step, runId)
 
         try {
+            if (openPart != null && taskApp != null) {
+                if (snap.appPackage != taskApp.packageName) {
+                    ui.status("Opening ${taskApp.label}")
+                    val r = try {
+                        screen.perform(AgentAction.Open(taskApp.packageName), snap)
+                    } catch (e: Exception) {
+                        AgentScreen.Result(false, e.message ?: e.javaClass.simpleName)
+                    }
+                    snap = screen.snapshot()
+                    if (!r.ok || snap.appPackage != taskApp.packageName) {
+                        feedback = "${taskApp.label} didn't open: ${if (r.ok) "the app on screen is ${snap.appLabel ?: snap.appPackage ?: "unknown"}" else r.detail}."
+                    } else {
+                        history.addLast("open \"${taskApp.label}\" -> opened (done for you)")
+                    }
+                }
+                if (snap.appPackage == taskApp.packageName) {
+                    if (openPart.rest.isBlank()) return end(RunStatus.DONE, "${taskApp.label} is open", snap)
+                    progress = "${taskApp.label} is open. Don't open it again. What's left of the task: ${openPart.rest}."
+                }
+            }
             while (true) {
                 if (stopped.get()) return end(RunStatus.STOPPED, "Stopped", snap)
                 if (step >= config.maxSteps) return end(RunStatus.FAILED, "Ran out of steps (${config.maxSteps})", snap)
@@ -165,7 +196,8 @@ class AgentLoop(
                         step = step,
                         maxSteps = config.maxSteps,
                         feedback = feedback,
-                        screenName = snap.screenName
+                        screenName = snap.screenName,
+                        progress = progress
                     )
                 )
                 feedback = null
@@ -237,6 +269,27 @@ class AgentLoop(
                         return end(RunStatus.FAILED, action.reason, snap)
                     }
                     else -> Unit
+                }
+
+                if (action is AgentAction.Open) {
+                    // Opening the app that is already on screen restarts it at best; a small model
+                    // otherwise keeps doing it. Opening another app mid-task, when the task names
+                    // only one, is the wrong app (often the thing to search for, like "Termux").
+                    val wanted = try { screen.findApp(action.app, exact = false) } catch (e: Exception) { null }
+                    val why = when {
+                        wanted != null && wanted.packageName == snap.appPackage ->
+                            "${wanted.label} is already open. Don't open it again; use the elements on this screen."
+                        wanted != null && openPart != null && taskApp != null && snap.appPackage == taskApp.packageName &&
+                            wanted.packageName != taskApp.packageName && !TaskHint.opensAnotherApp(openPart.rest) ->
+                            "This task is done in ${taskApp.label}, not ${wanted.label}. Stay in ${taskApp.label} and use the elements on this screen."
+                        else -> null
+                    }
+                    if (why != null) {
+                        log(action, null, null, false, null, why)
+                        if (++badReplies >= config.maxBadReplies) return end(RunStatus.FAILED, why, snap)
+                        feedback = why
+                        continue
+                    }
                 }
 
                 val targetId = action.targetId

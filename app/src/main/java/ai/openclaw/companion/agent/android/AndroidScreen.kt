@@ -134,12 +134,23 @@ class AndroidScreen(private val context: Context) : AgentScreen {
         return md.digest().take(12).joinToString("") { "%02x".format(it) }
     }
 
-    private fun open(service: ClawAccessibilityService, query: String): Pair<Boolean, String> {
+    /** Apps with a launcher icon. */
+    private fun launcherApps(): List<AppMatch.App> {
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launcher, 0).map {
+        return pm.queryIntentActivities(launcher, 0).map {
             AppMatch.App(it.loadLabel(pm).toString(), it.activityInfo.packageName)
         }.distinctBy { it.packageName }
+    }
+
+    override fun findApp(name: String, exact: Boolean): AppMatch.App? {
+        val apps = launcherApps()
+        return if (exact) AppMatch.pickExact(name, apps) else AppMatch.pick(name, apps)
+    }
+
+    private fun open(service: ClawAccessibilityService, query: String): Pair<Boolean, String> {
+        val pm = context.packageManager
+        val apps = launcherApps()
         val app = AppMatch.pick(query, apps) ?: run {
             val close = AppMatch.suggest(query, apps)
             return false to if (close.isEmpty()) {

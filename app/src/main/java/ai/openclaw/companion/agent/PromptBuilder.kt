@@ -37,7 +37,9 @@ class PromptBuilder(
         val maxSteps: Int,
         val feedback: String?,
         /** The screen's title, when one can be found. */
-        val screenName: String? = null
+        val screenName: String? = null,
+        /** What the harness already did for the task, and what is left (shown every step). */
+        val progress: String? = null
     )
 
     fun build(input: Input): Prompt {
@@ -53,6 +55,7 @@ class PromptBuilder(
 
         val user = StringBuilder()
         user.append("# Task\n").append(input.task.trim()).append('\n')
+        input.progress?.takeIf { it.isNotBlank() }?.let { user.append("\n# Done for you\n").append(it.trim()).append('\n') }
         input.lastState?.let { user.append("\n# Previous task (may be unrelated)\n").append(lastStateLine(it)).append('\n') }
         if (input.history.isNotEmpty()) {
             user.append("\n# Your last actions\n")
@@ -104,6 +107,7 @@ Rules:
 - Keep "why" to a few words.
 - Do the task and nothing more. Never send, pay, buy, post or delete unless the task asks for it.
 - If an action did not change the screen, try something else. Never repeat the same action twice in a row.
+- Never open the app that is already on screen. Open only the app the task names.
 - To find an item in an app, tap the element with that label. If it isn't in the list, scroll down.
 - Say done as soon as the current screen shows the result. Use the Title or a label from the screen list.
 - When the notes say to stop with needs_input, use ask. When they say to stop with failed, use fail.

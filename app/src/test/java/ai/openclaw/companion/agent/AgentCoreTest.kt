@@ -106,6 +106,8 @@ class AgentCoreTest {
         assertFalse(TaskHint.openedOtherApp("Open the Clock app and show the alarms", "Clock"))
         // Not a navigation task: opening another app may be the way there.
         assertFalse(TaskHint.openedOtherApp("Turn on dark theme", "Google"))
+        // The search term isn't the app to open.
+        assertTrue(TaskHint.openedOtherApp("Open Play Store and search for Termux", "Termux"))
     }
 
     @Test fun riskyTapsAsk() {
@@ -152,6 +154,35 @@ class AgentCoreTest {
         assertEquals(emptyList<String>(), AppMatch.suggest("com.android", apps).map { it.label })
     }
 
+    @Test fun splitsTheAppFromTheRestOfTheTask() {
+        assertEquals(TaskHint.OpenPart("YouTube", "show Subscriptions"), TaskHint.openPart("Open YouTube and show Subscriptions"))
+        assertEquals(TaskHint.OpenPart("Play Store", "search for Termux"), TaskHint.openPart("Open Play Store and search for Termux"))
+        assertEquals(TaskHint.OpenPart("the Clock app", "show the alarms"), TaskHint.openPart("Open the Clock app and show the alarms"))
+        assertEquals(TaskHint.OpenPart("Settings", "turn on dark theme"), TaskHint.openPart("open Settings, then turn on dark theme"))
+        assertEquals(TaskHint.OpenPart("YouTube", "cari lagu"), TaskHint.openPart("Buka YouTube lalu cari lagu"))
+        assertEquals(TaskHint.OpenPart("YouTube", ""), TaskHint.openPart("Open YouTube."))
+        assertEquals(TaskHint.OpenPart("Display settings", ""), TaskHint.openPart("Open Display settings"))
+        assertNull(TaskHint.openPart("Turn on dark theme"))
+        assertNull(TaskHint.openPart("Go to the home screen"))
+        assertNull(TaskHint.openPart("Open"))
+        assertTrue(TaskHint.opensAnotherApp("open Termux"))
+        assertFalse(TaskHint.opensAnotherApp("search for Termux"))
+    }
+
+    @Test fun exactPickNeverGuesses() {
+        val apps = listOf(AppMatch.App("Google Play Store", "com.android.vending"), AppMatch.App("Google", "g"),
+            AppMatch.App("Clock", "com.android.deskclock"), AppMatch.App("Settings", "com.android.settings"),
+            AppMatch.App("YouTube", "com.google.android.youtube"), AppMatch.App("Termux", "com.termux"))
+        assertEquals("com.android.vending", AppMatch.pickExact("Play Store", apps)?.packageName)
+        assertEquals("com.android.deskclock", AppMatch.pickExact("the Clock app", apps)?.packageName)
+        assertEquals("com.google.android.youtube", AppMatch.pickExact("youtube", apps)?.packageName)
+        assertEquals("com.termux", AppMatch.pickExact("com.termux", apps)?.packageName)
+        // Not an app: a page inside one.
+        assertNull(AppMatch.pickExact("Display settings", apps))
+        assertNull(AppMatch.pickExact("the battery settings", apps))
+        assertNull(AppMatch.pickExact("You", apps))
+    }
+
     @Test fun promptShowsTitleAndAsksForDone() {
         val p = PromptBuilder().build(PromptBuilder.Input(
             task = "Open display settings", generalNote = null, appNote = null,
@@ -176,6 +207,44 @@ class AgentCoreTest {
         assertTrue(p.suffix.contains("Step 2 of 15"))
         assertTrue(p.suffix.endsWith("<|im_start|>assistant\n<think>\n\n</think>\n\n"))
     }
+}
+
+/** A phone with apps: the launcher, YouTube and Play Store. Open launches by package. */
+private class AppScreen(var current: String = "home") : AgentScreen {
+    val apps = listOf(AppMatch.App("YouTube", "com.google.android.youtube"), AppMatch.App("Google Play Store", "com.android.vending"),
+        AppMatch.App("Termux", "com.termux"))
+    val screens = mapOf(
+        "home" to Triple("launcher", "Launcher", listOf("[1] icon \"YouTube\"", "[2] icon \"Play Store\"")),
+        "yt" to Triple("com.google.android.youtube", "YouTube", listOf("[3] tab \"Home\"", "[4] tab \"Subscriptions\"")),
+        "yt-subs" to Triple("com.google.android.youtube", "YouTube", listOf("[3] tab \"Home\"", "[4] tab \"Subscriptions\"", "[5] button \"All\"")),
+        "store" to Triple("com.android.vending", "Google Play Store", listOf("[6] button \"Search apps & games\"")),
+        "termux" to Triple("com.termux", "Termux", listOf("[7] button \"KEYBOARD\""))
+    )
+    val performed = mutableListOf<AgentAction>()
+    override fun snapshot(): AgentScreen.Snapshot {
+        val (pkg, label, lines) = screens.getValue(current)
+        val els = lines.map {
+            ScreenText.Element(it.substringAfter('[').substringBefore(']').toInt(), "button", it.substringAfter('"').substringBefore('"'), it)
+        }
+        // No titles, like YouTube's logo bar.
+        return AgentScreen.Snapshot(pkg, label, els, els.map { it.label }, null, null, current)
+    }
+    override fun perform(action: AgentAction, before: AgentScreen.Snapshot): AgentScreen.Result {
+        performed += action
+        when {
+            action is AgentAction.Open -> current = when (AppMatch.pick(action.app, apps)?.packageName) {
+                "com.google.android.youtube" -> "yt"
+                "com.android.vending" -> "store"
+                "com.termux" -> "termux"
+                else -> current
+            }
+            action == AgentAction.Tap(4) -> current = "yt-subs"
+        }
+        return AgentScreen.Result(true, "ok", signatureAfter = current)
+    }
+    override fun screenshotJpeg(): ByteArray? = null
+    override fun findApp(name: String, exact: Boolean): AppMatch.App? =
+        if (exact) AppMatch.pickExact(name, apps) else AppMatch.pick(name, apps)
 }
 
 /** A scripted phone: screens by name, taps move between them. */
@@ -298,6 +367,47 @@ class AgentLoopTest {
         val state = loop(screen, FakeModel(*replies), steps = 5).run("x")
         assertEquals(RunStatus.FAILED, state.status)
         assertEquals(5, state.steps)
+    }
+
+    @Test fun harnessOpensTheAppAndRefusesOpeningItAgain() {
+        val screen = AppScreen()
+        val model = FakeModel(
+            """{"why":"","action":"open","app":"YouTube"}""",
+            """{"why":"","action":"tap","id":4}"""
+        )
+        val state = loop(screen, model).run("Open YouTube and show Subscriptions")
+        assertEquals(RunStatus.DONE, state.status)
+        assertEquals(listOf(AgentAction.Open("com.google.android.youtube"), AgentAction.Tap(4)), screen.performed)
+        assertTrue(model.prompts[0].contains("What's left of the task: show Subscriptions."))
+        assertTrue(model.prompts[1].contains("YouTube is already open. Don't open it again"))
+    }
+
+    @Test fun searchTermIsNotTheAppToOpen() {
+        val screen = AppScreen()
+        val model = FakeModel(
+            """{"why":"","action":"open","app":"Termux"}""",
+            """{"why":"","action":"fail","reason":"gave up"}"""
+        )
+        val state = loop(screen, model).run("Open Play Store and search for Termux")
+        assertEquals(RunStatus.FAILED, state.status)
+        assertEquals(listOf<AgentAction>(AgentAction.Open("com.android.vending")), screen.performed)
+        assertTrue(model.prompts[1].contains("This task is done in Google Play Store, not Termux."))
+    }
+
+    @Test fun openingOnlyAnAppNeedsNoModel() {
+        val screen = AppScreen()
+        val model = FakeModel()
+        val state = loop(screen, model).run("Open YouTube")
+        assertEquals(RunStatus.DONE, state.status)
+        assertEquals("YouTube is open", state.reason)
+        assertTrue(model.prompts.isEmpty())
+    }
+
+    @Test fun aPageIsLeftToTheModel() {
+        // "Display settings" is a page, not an app: the harness opens nothing.
+        val screen = AppScreen()
+        loop(screen, FakeModel("""{"why":"","action":"fail","reason":"x"}""")).run("Open Display settings")
+        assertTrue(screen.performed.isEmpty())
     }
 
     @Test fun stopEndsStopped() {
