@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  *
  *     runs.db       a consistent copy of the run log (write-ahead log folded in)
  *     last.json     how the last task ended (+ last.jpg, the screen when it didn't finish)
- *     notes/*.md    the app notes, with anything the agent learned
+ *     notes/         the app notes, with anything the agent learned
  *     logcat.txt    this app's own log lines (crashes, accessibility service on/off)
  *     info.txt      phone, Android, app version and setup checks
  *
