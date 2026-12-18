@@ -563,6 +563,30 @@
                         app:cornerRadius="17dp"
                         app:strokeColor="@color/surface_outline" />
                 </LinearLayout>
+
+                <!-- Debug builds only: copies runs.db, last.json, notes and logs to Downloads. -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/agentExportBtn"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Export logs to Downloads"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary"
+                    android:visibility="gone"
+                    app:cornerRadius="17dp"
+                    app:strokeColor="@color/surface_outline" />
+
+                <TextView
+                    android:id="@+id/agentExportStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textSize="11sp"
+                    android:textColor="@color/text_secondary"
+                    android:textIsSelectable="true"
+                    android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

@@ -77,6 +77,8 @@ android {
 
     buildFeatures {
         viewBinding = true
+        // BuildConfig.DEBUG shows debug-only tools, like the agent's export button.
+        buildConfig = true
     }
 
     packaging {

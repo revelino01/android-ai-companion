@@ -1,6 +1,7 @@
 package ai.openclaw.companion.agent.store
 
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteProgram
 import java.io.File
@@ -74,6 +75,30 @@ class AndroidSqlDriver private constructor(private val db: SQLiteDatabase) : Sql
         set(value) { db.version = value }
 
     override fun close() = db.close()
+
+    override fun snapshotTo(target: File) {
+        target.delete()
+        File(target.path + "-wal").delete()
+        try {
+            db.execSQL("VACUUM INTO ?", arrayOf<Any>(target.absolutePath))
+            return
+        } catch (e: SQLiteException) {
+            // SQLite older than 3.27 (Android 10 and older) has no VACUUM INTO.
+            target.delete()
+        }
+        // Fold the write-ahead log into the file, then copy the file and whatever log is left while
+        // holding the write lock, so no commit lands between the two copies.
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        val source = File(db.path)
+        db.beginTransaction()
+        try {
+            source.copyTo(target, overwrite = true)
+            val wal = File(source.path + "-wal")
+            if (wal.isFile && wal.length() > 0) wal.copyTo(File(target.path + "-wal"), overwrite = true)
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     private fun bind(st: SQLiteProgram, args: List<Any?>) {
         args.forEachIndexed { i, a ->

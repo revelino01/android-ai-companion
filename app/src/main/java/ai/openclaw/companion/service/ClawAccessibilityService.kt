@@ -43,6 +43,7 @@ class ClawAccessibilityService : AccessibilityService() {
             actions.incrementAndGet()
         }
 
+        private const val LIFE_TAG = "ClawAccessibility"
         private const val NO_WINDOW = "No app window is active to read."
         private const val NO_FOCUS = "No text field has input focus. Tap or click the field first."
 
@@ -73,7 +74,14 @@ class ClawAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        android.util.Log.i(LIFE_TAG, "Accessibility service connected")
         AgentOverlay.attach(this)
+    }
+
+    // Logged so an exported logcat shows when and over which app the service went away.
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        android.util.Log.w(LIFE_TAG, "Accessibility service unbound; last app on screen: $activePkg")
+        return super.onUnbind(intent)
     }
 
     /**
@@ -160,6 +168,7 @@ class ClawAccessibilityService : AccessibilityService() {
             activeStroke = null
         }
         instance = null
+        android.util.Log.w(LIFE_TAG, "Accessibility service destroyed; last app on screen: $activePkg")
         AgentOverlay.detach()
         super.onDestroy()
     }

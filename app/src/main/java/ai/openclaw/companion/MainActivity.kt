@@ -17,6 +17,7 @@ import androidx.core.app.ActivityCompat
 import ai.openclaw.companion.access.AccessPolicy
 import ai.openclaw.companion.access.AccessSettings
 import ai.openclaw.companion.agent.android.AgentController
+import ai.openclaw.companion.agent.android.AgentExport
 import ai.openclaw.companion.agent.android.AgentSettings
 import ai.openclaw.companion.agent.ui.AgentOverlay
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,6 +88,12 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.agentModelBtn).setOnClickListener {
             pickModel.launch(arrayOf("*/*"))
+        }
+        if (BuildConfig.DEBUG) {
+            findViewById<Button>(R.id.agentExportBtn).apply {
+                visibility = View.VISIBLE
+                setOnClickListener { exportAgentFiles() }
+            }
         }
         findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.agentPanelSwitch).apply {
             isChecked = AgentSettings.load(this@MainActivity).panelEnabled
@@ -181,6 +188,28 @@ class MainActivity : AppCompatActivity() {
                 copying = false
                 updateAgentCard(AgentController.status)
                 msg?.let { modelText.text = it }
+            }
+        }.start()
+    }
+
+    /** Debug builds: copies the agent's run log, last state, notes and logs to Downloads. */
+    private fun exportAgentFiles() {
+        val button = findViewById<Button>(R.id.agentExportBtn)
+        val status = findViewById<TextView>(R.id.agentExportStatus)
+        button.isEnabled = false
+        status.visibility = View.VISIBLE
+        status.text = "Exporting…"
+        Thread {
+            val msg = try {
+                val r = AgentExport.toDownloads(this)
+                "Saved ${r.files.size} files to ${r.folder}: ${r.files.joinToString(", ")}"
+            } catch (e: Exception) {
+                "Export failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                button.isEnabled = true
+                status.text = msg
+                android.widget.Toast.makeText(this, msg.substringBefore(':'), android.widget.Toast.LENGTH_LONG).show()
             }
         }.start()
     }

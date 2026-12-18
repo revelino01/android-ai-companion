@@ -138,6 +138,10 @@ VIEW training_steps  -- steps joined with their run, finished runs only:
  "meta":{"run_id":3,"step":1,"task":"Open Wi-Fi","action":{"action":"tap","id":1},"verified":true,"run_status":"done","rating":1}}
 ```
 
+### Export button (debug builds)
+
+Debug builds show **Export logs to Downloads** in the Agent card. It writes `Download/AI Companion/agent-<yyyyMMdd-HHmmss>/` through MediaStore (Android 10+, no storage permission): a consistent copy of `runs.db` (`VACUUM INTO`, or a checkpoint and copy on older SQLite), `last.json` and `last.jpg`, `notes/*.md`, `logcat.txt` (the app's own log lines, crashes and accessibility service connects and unbinds included) and `info.txt` (phone, Android, app version, whether restricted settings are allowed). Downloads can be read where `Android/data` can't, for example `adb pull "/sdcard/Download/AI Companion"`.
+
 Without the app, the same data comes out of a pulled runs.db with `sqlite3`:
 
 ```

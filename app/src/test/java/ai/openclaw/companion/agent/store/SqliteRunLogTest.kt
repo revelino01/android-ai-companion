@@ -37,6 +37,30 @@ class SqliteRunLogTest {
     )
 
     @Test
+    fun snapshotCopiesEverythingWhileTheLogStaysOpen() {
+        val dir = java.nio.file.Files.createTempDirectory("runlog").toFile()
+        try {
+            val live = JdbcSqlDriver("jdbc:sqlite:" + java.io.File(dir, "runs.db").path)
+            live.execute("PRAGMA journal_mode = WAL")
+            val fileLog = SqliteRunLog(live, clock = clock)
+            val id = fileLog.startRun("Open YouTube")
+            fileLog.logStep(id, step(1))
+            val copy = java.io.File(dir, "copy.db")
+            copy.writeText("old export")   // replaced, not appended to
+            fileLog.snapshotTo(copy)
+            // The live log keeps working after the copy.
+            fileLog.finishRun(id, RunStatus.DONE, "ok")
+            fileLog.close()
+            val read = SqliteRunLog(JdbcSqlDriver("jdbc:sqlite:" + copy.path), clock = clock)
+            assertEquals(RunStatus.RUNNING, read.run(id)?.status)
+            assertEquals(1, read.steps(id).size)
+            read.close()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun createsSchemaVersion1() {
         assertEquals(1, db.userVersion)
         val names = db.query("SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name").map { it["name"] }

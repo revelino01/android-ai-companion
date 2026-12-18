@@ -39,6 +39,8 @@ class SqliteRunLog(
 
     private fun now() = clock.millis()
 
+    override fun snapshotTo(target: java.io.File) = db.snapshotTo(target)
+
     override fun startRun(prompt: String, appPackage: String?, model: String?, notes: List<String>): Long {
         require(prompt.isNotBlank()) { "A run needs a prompt" }
         return db.insert(

@@ -221,4 +221,7 @@ interface RunLog : Closeable {
     fun closeUnfinished(reason: String = "The app closed before the run finished"): Int
 
     fun trainingExamples(filter: TrainingFilter = TrainingFilter()): List<TrainingExample>
+
+    /** Writes a consistent copy of the log to [target] (see [SqlDriver.snapshotTo]). */
+    fun snapshotTo(target: java.io.File): Unit = throw UnsupportedOperationException("This run log can't be copied")
 }

@@ -1,6 +1,7 @@
 package ai.openclaw.companion.agent.store
 
 import java.io.Closeable
+import java.io.File
 
 /**
  * The little bit of SQLite the run log needs. On the phone it is android.database.sqlite
@@ -20,4 +21,13 @@ interface SqlDriver : Closeable {
 
     /** PRAGMA user_version, used as the schema version. */
     var userVersion: Int
+
+    /**
+     * Writes a consistent copy of the whole database, write-ahead log included, to [target],
+     * replacing it. The live database stays open and usable.
+     */
+    fun snapshotTo(target: File) {
+        target.delete()
+        execute("VACUUM INTO ?", listOf(target.absolutePath))
+    }
 }
