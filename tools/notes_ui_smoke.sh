@@ -9,7 +9,24 @@ FAIL=0
 step=0
 log() { echo "=== $*" | tee -a "$OUT/steps.txt"; }
 shot() { step=$((step+1)); adb exec-out screencap -p > "$OUT/$(printf %02d $step)-$1.png"; }
-dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null 2>&1; }
+dump() {
+  rm -f "$OUT/ui.xml"
+  local msg; msg=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
+  adb pull /sdcard/ui.xml "$OUT/ui.xml" >/dev/null 2>&1 || echo "dump failed: $msg" >&2
+}
+# The texts on screen, for the log when something is missing.
+texts() {
+  dump
+  python3 - "$OUT/ui.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception as e:
+    print("  (no ui dump:", e, ")"); sys.exit(0)
+seen = [ (n.get('text') or n.get('content-desc') or '').strip() for n in root.iter('node') ]
+print("  on screen:", " | ".join(t[:40] for t in seen if t)[:1500])
+PY
+}
 # Prints "x y" of the first node whose text (or content-desc) equals $1, ignoring case.
 find_xy() {
   dump
@@ -34,7 +51,7 @@ tap() {
     [ "${2:-}" = scroll ] && adb shell input swipe 540 1600 540 600 300
     sleep 1
   done
-  log "FAIL: no '$1' on screen"; FAIL=1; return 1
+  log "FAIL: no '$1' on screen"; texts | tee -a "$OUT/steps.txt"; FAIL=1; return 1
 }
 expect() { if find_xy "$1" >/dev/null; then log "ok: '$1' shown"; else log "FAIL: '$1' not shown"; FAIL=1; fi; }
 expect_file() { if adb shell ls "$1" >/dev/null 2>&1; then log "ok: $1 exists"; else log "FAIL: $1 missing"; FAIL=1; fi; }
@@ -43,6 +60,8 @@ adb install -r -g "$APK" || exit 1
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity; sleep 6
 shot main
+adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | tee -a "$OUT/steps.txt"
+texts | tee -a "$OUT/steps.txt"
 log "Open Notes and skills"
 tap "Notes and skills" scroll; sleep 2; shot list
 expect "General note"; expect "Settings"
