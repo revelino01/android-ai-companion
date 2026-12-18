@@ -100,6 +100,9 @@ class NotesActivity : AppCompatActivity() {
 
     private fun reload() {
         io.execute {
+            // The agent copies the shipped notes on its first run; do it here too, so the screen
+            // doesn't show them as removed when it's opened before the agent has ever run.
+            NotesLocation.seed(this)
             val status = NotesLocation.status(this)
             val result = try {
                 val names = status.dir.names().filter { NoteNames.isNote(it) }
