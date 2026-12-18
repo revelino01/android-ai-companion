@@ -48,7 +48,7 @@ PY
 tap() {
   for i in 1 2 3 4 5 6; do
     if xy=$(find_xy "$1"); then adb shell input tap $xy; sleep 2; return 0; fi
-    [ "${2:-}" = scroll ] && adb shell input swipe 540 1600 540 600 300
+    [ "${2:-}" = scroll ] && adb shell input swipe $((W/2)) $((H*3/4)) $((W/2)) $((H/4)) 400
     sleep 1
   done
   log "FAIL: no '$1' on screen"; texts | tee -a "$OUT/steps.txt"; FAIL=1; return 1
@@ -57,6 +57,9 @@ expect() { if find_xy "$1" >/dev/null; then log "ok: '$1' shown"; else log "FAIL
 expect_file() { if adb shell ls "$1" >/dev/null 2>&1; then log "ok: $1 exists"; else log "FAIL: $1 missing"; FAIL=1; fi; }
 
 adb install -r -g "$APK" || exit 1
+# Screen size, for scrolling ("Physical size: 1080x2400"; an override line wins).
+read W H < <(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /' | tr -d '\r')
+log "screen ${W}x${H}"
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity; sleep 6
 shot main
