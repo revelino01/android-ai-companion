@@ -127,6 +127,8 @@ class AgentLoop(
         var lastKey: String? = null
         var lastOutcome: String? = null
         val recent = ArrayDeque<String>()
+        // Label of the element the last action tapped, when that tap changed the screen.
+        var tapped: String? = null
 
         fun end(status: RunStatus, reason: String, at: AgentScreen.Snapshot?) =
             finish(task, status, reason, at, step, runId)
@@ -137,13 +139,16 @@ class AgentLoop(
                 if (step >= config.maxSteps) return end(RunStatus.FAILED, "Ran out of steps (${config.maxSteps})", snap)
                 if (clock() - started > config.maxMillis) return end(RunStatus.FAILED, "Ran out of time", snap)
                 // Plain navigation that has already arrived ends here; the model isn't asked.
-                if (TaskHint.reached(task, snap.screenName, snap.appLabel, snap.elements)) {
-                    return end(RunStatus.DONE, "The screen shows \"${snap.screenName}\"", snap)
+                // A tapped tab or button counts only while its label is still on screen.
+                val shownTap = tapped?.takeIf { t -> snap.visibleTexts.any { it.contains(t, ignoreCase = true) } }
+                if (TaskHint.reached(task, snap.screenName, snap.appLabel, snap.elements, shownTap)) {
+                    val name = snap.screenName?.takeIf { it.isNotBlank() } ?: shownTap
+                    return end(RunStatus.DONE, "The screen shows \"$name\"", snap)
                 }
                 step++
 
                 ui.status("Thinking, step $step")
-                TaskHint.note(task, snap.screenName, snap.appLabel, snap.elements)?.let { hint ->
+                TaskHint.note(task, snap.screenName, snap.appLabel, snap.elements, shownTap)?.let { hint ->
                     feedback = listOfNotNull(feedback, hint).joinToString(" ")
                 }
                 val prompt = prompts.build(
@@ -287,6 +292,7 @@ class AgentLoop(
                 }
                 val changed = result.signatureAfter?.let { it != snap.signature }
                 val verified = if (action is AgentAction.Wait) null else changed
+                tapped = if (action is AgentAction.Tap && result.ok && changed == true) target?.label?.takeIf { it.isNotBlank() } else null
                 log(action, null, result, result.ok, verified, if (result.ok) null else result.detail)
 
                 val outcome = when {
@@ -314,6 +320,12 @@ class AgentLoop(
                 }
 
                 snap = screen.snapshot()
+                if (action is AgentAction.Open && result.ok && TaskHint.openedOtherApp(task, snap.appLabel)) {
+                    feedback = listOfNotNull(
+                        feedback,
+                        "You opened ${snap.appLabel}, which the task doesn't name. If it is the wrong app, open the app the task names."
+                    ).joinToString(" ")
+                }
             }
         } catch (e: Exception) {
             val status = if (stopped.get()) RunStatus.STOPPED else RunStatus.FAILED

@@ -88,6 +88,26 @@ class AgentCoreTest {
         assertFalse(TaskHint.reached("Open Settings", "Settings", "Settings", emptyList()))
     }
 
+    @Test fun aTappedTabStandsInForAMissingTitle() {
+        // YouTube's top bar is a logo, so there is no title; the tapped tab names the screen.
+        assertTrue(TaskHint.reached("Open YouTube and show Subscriptions", null, "YouTube", emptyList(), tapped = "Subscriptions"))
+        assertFalse(TaskHint.reached("Open YouTube and show Subscriptions", null, "YouTube", emptyList()))
+        assertFalse(TaskHint.reached("Open YouTube and show Subscriptions", null, "YouTube", emptyList(), tapped = "Home"))
+        // Changing something still needs the model's done.
+        assertFalse(TaskHint.reached("Turn on dark theme", null, "Settings", emptyList(), tapped = "Dark theme"))
+        assertNotNull(TaskHint.note("Open YouTube and show Subscriptions", null, "YouTube", emptyList(), tapped = "Subscriptions"))
+    }
+
+    @Test fun openingAnAppTheTaskDoesNotName() {
+        assertTrue(TaskHint.openedOtherApp("Open Play Store and search for Termux", "Google"))
+        assertFalse(TaskHint.openedOtherApp("Open Play Store and search for Termux", "Play Store"))
+        assertFalse(TaskHint.openedOtherApp("Open Play Store and search for Termux", "Google Play Store"))
+        assertFalse(TaskHint.openedOtherApp("Open Display settings", "Settings"))
+        assertFalse(TaskHint.openedOtherApp("Open the Clock app and show the alarms", "Clock"))
+        // Not a navigation task: opening another app may be the way there.
+        assertFalse(TaskHint.openedOtherApp("Turn on dark theme", "Google"))
+    }
+
     @Test fun riskyTapsAsk() {
         assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Send", "WhatsApp"))
         assertNotNull(RiskCheck.confirmQuestion(AgentAction.Tap(1), "Hapus chat", null))
@@ -114,6 +134,15 @@ class AgentCoreTest {
         assertEquals("com.whatsapp", AppMatch.pick("whats", apps)?.packageName)
         assertEquals("com.android.chrome", AppMatch.pick("com.android.chrome", apps)?.packageName)
         assertNull(AppMatch.pick("telegram", apps))
+
+        // Names that differ only by filler words find the right app, and "Google" doesn't steal them.
+        val store = listOf(AppMatch.App("Google", "com.google.android.googlequicksearchbox"),
+            AppMatch.App("Play Store", "com.android.vending"), AppMatch.App("Play Games", "com.google.android.play.games"))
+        assertEquals("com.android.vending", AppMatch.pick("Google Play Store", store)?.packageName)
+        assertEquals("com.android.vending", AppMatch.pick("open play store", store)?.packageName)
+        assertEquals("com.google.android.googlequicksearchbox", AppMatch.pick("Google", store)?.packageName)
+        val labelled = listOf(AppMatch.App("Google Play Store", "com.android.vending"), AppMatch.App("Google", "g"))
+        assertEquals("com.android.vending", AppMatch.pick("Play Store", labelled)?.packageName)
     }
 
     @Test fun appSuggestions() {

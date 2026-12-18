@@ -77,6 +77,12 @@ object AppMatch {
         if (q.isEmpty()) return null
         apps.firstOrNull { it.packageName.lowercase() == q }?.let { return it }
         apps.firstOrNull { it.label.trim().lowercase() == q }?.let { return it }
+        // Same words, ignoring filler: "Google Play Store" or "open play store" is the app "Play Store",
+        // and "Google" alone never wins over it.
+        val qWords = nameWords(q)
+        if (qWords.isNotEmpty()) {
+            apps.filter { nameWords(it.label) == qWords }.minByOrNull { it.label.length }?.let { return it }
+        }
         apps.filter { it.label.lowercase().startsWith(q) }.minByOrNull { it.label.length }?.let { return it }
         apps.filter { it.label.lowercase().contains(q) }.minByOrNull { it.label.length }?.let { return it }
         val compact = q.replace(" ", "")
@@ -84,6 +90,10 @@ object AppMatch {
     }
 
     private val NOISE = setOf("com", "android", "google", "app", "apps", "the", "org", "net", "open")
+
+    /** The words of an app name without filler, for matching names that differ only by "Google", "app" and the like. */
+    private fun nameWords(name: String): Set<String> =
+        name.lowercase().split(Regex("[^\\p{L}0-9]+")).filter { it.length >= 2 && it !in NOISE }.toSet()
 
     /** Apps whose name or package shares a word with [query], for a "did you mean" hint. */
     fun suggest(query: String, apps: List<App>, max: Int = 3): List<App> {
@@ -111,6 +121,9 @@ object TaskHint {
         "tap", "in", "of", "for", "it", "then", "view", "see", "check",
         "buka", "dan", "ke", "di", "yang", "pengaturan", "aplikasi", "lihat", "nyalakan", "matikan", "aktifkan"
     )
+
+    /** Maker names in app labels that a task often leaves out ("Google Play Store" for "Play Store"). */
+    private val BRAND = setOf("google", "android")
 
     /** First words that make a task plain navigation ("open X", "go to X", "show X"). */
     private val NAV = setOf("open", "go", "show", "view", "see", "buka", "lihat")
@@ -141,13 +154,18 @@ object TaskHint {
         }
     }
 
-    /** Where the task's words can show up: the title, the app, selected elements and switch states. */
+    /**
+     * Where the task's words can show up: the title, the app, selected elements, switch states, and
+     * [tapped], the label of the element the last action tapped when that tap changed the screen and
+     * the label is still on it (a tab or button the app doesn't mark as selected, in a screen with no title).
+     */
     private fun parts(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>,
-                      withSwitches: Boolean): List<String> {
+                      withSwitches: Boolean, tapped: String? = null): List<String> {
         val want = wantedState(task)
         val parts = mutableListOf<String>()
         title?.takeIf { it.isNotBlank() }?.let { parts.add("title \"$it\"") }
         appLabel?.takeIf { it.isNotBlank() }?.let { parts.add("app \"$it\"") }
+        tapped?.takeIf { it.isNotBlank() }?.let { parts.add("you tapped \"$it\"") }
         for (e in elements) {
             if (e.label.isEmpty()) continue
             val tail = e.line.substringAfterLast('"')
@@ -168,10 +186,11 @@ object TaskHint {
     }
 
     /** A note for the model when every content word of [task] shows up on screen. */
-    fun note(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>): String? {
+    fun note(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>,
+             tapped: String? = null): String? {
         val wanted = words(task)
         if (wanted.isEmpty()) return null
-        val parts = parts(task, title, appLabel, elements, withSwitches = true)
+        val parts = parts(task, title, appLabel, elements, withSwitches = true, tapped = tapped)
         if (!words(parts.joinToString(" ")).containsAll(wanted)) return null
         val matching = parts.filter { p -> words(p).any { it in wanted } }
         return "This screen matches your task: ${matching.joinToString("; ")}. If the task is finished, reply done."
@@ -180,12 +199,28 @@ object TaskHint {
     /**
      * True when [task] is plain navigation ("open battery settings") and the title, app or a
      * selected tab already shows every content word, so the harness can end the run as done.
+     * [tapped] (see [parts]) stands in for a title on screens that have none.
      */
-    fun reached(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>): Boolean {
+    fun reached(task: String, title: String?, appLabel: String?, elements: List<ScreenText.Element>,
+                tapped: String? = null): Boolean {
         val t = tokens(task)
         if (t.isEmpty() || t.first() !in NAV || t.any { it in CHANGE }) return false
         val wanted = words(task)
-        if (wanted.isEmpty() || title.isNullOrBlank()) return false
-        return words(parts(task, title, appLabel, elements, withSwitches = false).joinToString(" ")).containsAll(wanted)
+        if (wanted.isEmpty() || (title.isNullOrBlank() && tapped.isNullOrBlank())) return false
+        return words(parts(task, title, appLabel, elements, withSwitches = false, tapped = tapped).joinToString(" "))
+            .containsAll(wanted)
+    }
+
+    /**
+     * True when a navigation task ("open X ...") just opened an app whose name isn't in the task,
+     * e.g. the Google app for "Open Play Store and search for Termux". Apps named only by filler
+     * ("Settings") never count as other.
+     */
+    fun openedOtherApp(task: String, openedLabel: String?): Boolean {
+        val t = tokens(task)
+        if (t.isEmpty() || t.first() !in NAV || openedLabel.isNullOrBlank()) return false
+        val all = words(openedLabel)
+        val app = (all - BRAND).ifEmpty { all }
+        return app.isNotEmpty() && !words(task).containsAll(app)
     }
 }
