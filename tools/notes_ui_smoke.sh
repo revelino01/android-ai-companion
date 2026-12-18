@@ -38,6 +38,8 @@ try:
 except Exception:
     sys.exit(1)
 for n in root.iter('node'):
+    if n.get('class') == 'android.widget.EditText':
+        continue  # never tap a text box by the text typed into it
     t = (n.get('text') or '').strip().lower(); d = (n.get('content-desc') or '').strip().lower()
     if t == want or d == want or (want.endswith('*') and t.startswith(want[:-1])):
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
@@ -52,6 +54,11 @@ tap() {
     sleep 1
   done
   log "FAIL: no '$1' on screen"; texts | tee -a "$OUT/steps.txt"; FAIL=1; return 1
+}
+# The emulator's keyboard drops or swaps letters when typing fast, so type one at a time.
+type_text() {
+  local s=$1 c
+  for ((k=0; k<${#s}; k++)); do c=${s:k:1}; [ "$c" = " " ] && c=%s; adb shell input text "$c"; sleep 0.3; done
 }
 expect() { if find_xy "$1" >/dev/null; then log "ok: '$1' shown"; else log "FAIL: '$1' not shown"; FAIL=1; fi; }
 expect_file() { if adb shell ls "$1" >/dev/null 2>&1; then log "ok: $1 exists"; else log "FAIL: $1 missing"; FAIL=1; fi; }
@@ -77,7 +84,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 
 log "New skill"
 tap "New skill"; sleep 1
-adb shell input text "Send%sa%sphoto"; sleep 1; shot skill-name
+type_text "Send a photo"; sleep 1; shot skill-name
 tap "Create"; sleep 2; shot skill-editor
 tap "Save"; sleep 2; shot skill-saved
 expect_file $NOTES/skill-send-a-photo.md
@@ -87,7 +94,7 @@ expect "Skill: Send a photo"
 
 log "New app note"
 tap "New app note"; sleep 3
-adb shell input text "Clock"; sleep 2; shot app-picker
+type_text "Clock"; sleep 2; shot app-picker
 if xy=$(find_xy "Clock*"); then adb shell input tap $xy; sleep 3; else log "FAIL: Clock not in picker"; FAIL=1; fi
 shot app-editor
 tap "Save"; sleep 2
