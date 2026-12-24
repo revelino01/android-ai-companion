@@ -26,23 +26,6 @@ data class TreeNode(
  * API request/response models
  */
 
-data class TapRequest(val x: Int, val y: Int, val duration: Long? = null, val async: Boolean? = null)
-
-data class SwipeRequest(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val duration: Long? = null, val async: Boolean? = null)
-
-/** mode: "replace" (default) sets the whole text; "insert" types at the cursor and keeps the rest (Android 13+). */
-data class TypeRequest(val text: String? = null, val viewId: String? = null, val mode: String? = null)
-
-/** key: back, home, recents, notifications, quick_settings, power, enter, or an editing key (EditKeys); repeat for editing keys. */
-data class PressRequest(val key: String? = null, val repeat: Int? = null)
-
-data class ScrollRequest(val viewId: String? = null, val direction: String? = "down")
-
-data class ClickRequest(val viewId: String? = null, val text: String? = null, val x: Int? = null, val y: Int? = null)
-
-/** POST /ui/set: fill an editable node from the latest GET /ui read by its id. */
-data class SetValueRequest(val treeId: String? = null, val id: Int? = null, val text: String? = null)
-
 data class FindRequest(val viewId: String? = null, val text: String? = null)
 
 data class IntentRequest(
@@ -88,6 +71,3 @@ data class SettingsListResponse(
     val count: Int,
     val settings: List<Map<String, Any?>>
 )
-
-/** POST /parse/tap: tap element [id] from the parse named [parseId] (the latest one). */
-data class ParseTapRequest(val parseId: String? = null, val id: Int? = null)

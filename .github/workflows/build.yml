@@ -166,7 +166,7 @@ jobs:
             4. Start the service — runs on `http://localhost:18790`
             
             ### API Endpoints
-            `/ui` `/tap` `/swipe` `/press` `/type` `/intent` `/screenshot` `/parse` `/notifications` `/sms` `/contacts` `/calls` `/clipboard` `/device` `/packages`
+            `/ui` `/batch` (every action: tap, swipe, type, press, click...) `/intent` `/screenshot` `/parse` `/notifications` `/sms` `/contacts` `/calls` `/clipboard` `/device` `/packages`
           files: ai-companion-*.apk
           draft: false
           prerelease: false

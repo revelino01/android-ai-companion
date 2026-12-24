@@ -53,6 +53,11 @@ class ClawAccessibilityService : AccessibilityService() {
 
         fun clearFailure() = failure.remove()
 
+        /** /batch settle: the screen counts as settled after this long with no window or content event. */
+        const val SETTLE_QUIET_MS = 100L
+        /** /batch settle: how long to wait for a first event before taking the screen as unchanged. */
+        const val SETTLE_NO_REACTION_MS = 300L
+
         internal fun fail(reason: String): Boolean {
             failure.set(reason)
             return false
@@ -119,8 +124,40 @@ class ClawAccessibilityService : AccessibilityService() {
         )
     }
 
+    /** Uptime of the last window or content change Android reported; 0 before the first one. */
+    @Volatile
+    private var lastEventAtMs = 0L
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Event processing handled on demand via UI queries
+        // The tree is read on demand; events only tell /batch when the screen has stopped changing.
+        if (event == null) return
+        lastEventAtMs = android.os.SystemClock.uptimeMillis()
+    }
+
+    /**
+     * Waits after an action until the screen stops changing: no window or content event for
+     * [quietMs]. If the screen doesn't react at all, waits [noReactionMs] (the old fixed pause)
+     * for a first event. Never longer than [maxMs], because video, spinners and animations
+     * never go quiet. Returns how long it waited and whether the screen went quiet.
+     */
+    fun awaitSettled(
+        maxMs: Long,
+        quietMs: Long = SETTLE_QUIET_MS,
+        noReactionMs: Long = SETTLE_NO_REACTION_MS
+    ): Pair<Long, Boolean> {
+        val start = android.os.SystemClock.uptimeMillis()
+        // An event older than this belongs to the action itself (pressed state), not to its result.
+        val since = start - 1
+        while (true) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val elapsed = now - start
+            val last = lastEventAtMs
+            val reacted = last >= since
+            val wait = if (reacted) quietMs - (now - last) else noReactionMs - elapsed
+            if (wait <= 0) return elapsed to true
+            if (elapsed >= maxMs) return elapsed to false
+            Thread.sleep(minOf(wait, maxMs - elapsed, 20L).coerceAtLeast(1L))
+        }
     }
 
     override fun onInterrupt() {
@@ -188,7 +225,7 @@ class ClawAccessibilityService : AccessibilityService() {
      * and redundant trimTree passes, cutting GC pauses and memory allocations dramatically.
      *
      * When [nodes] is given, every node read is added to it and its index is written as the
-     * node's "id", so POST /ui/set can find the node again by that id.
+     * node's "id", so the ui_click and ui_set steps of /batch can find the node again by that id.
      *
      * Bounds are clipped to the screen. Nodes the user can't see get "visibleToUser": false, and
      * interactive nodes drawn under a later clickable node get "coveredBy" (see [UiVisibility]).
@@ -515,7 +552,7 @@ class ClawAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Same meaning as POST /scroll: "down" brings the content below into view. */
+    /** Same meaning as the scroll step of /batch: "down" brings the content below into view. */
     fun swipeDirection(direction: String, displayWidth: Int = 1080, displayHeight: Int = 2400): Boolean {
         val s = ai.openclaw.companion.server.ScrollGesture.forDirection(direction, displayWidth, displayHeight)
             ?: return false
@@ -575,7 +612,7 @@ class ClawAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** What POST /ui/click by text or viewId did: [data] names the node it matched and clicked. */
+    /** What a ui_click step by text or viewId did: [data] names the node it matched and clicked. */
     data class ClickOutcome(val success: Boolean, val data: Map<String, Any?>, val error: String?)
 
     /**
@@ -626,6 +663,32 @@ class ClawAccessibilityService : AccessibilityService() {
                 else ClickOutcome(false, info, takeFailure())
             }
         }
+    }
+
+    /**
+     * Click a node from a GET /ui read (or a ui step in /batch): its nearest clickable ancestor
+     * with ACTION_CLICK, or a tap at its center when nothing up the tree is clickable.
+     */
+    fun clickTreeNode(node: AccessibilityNodeInfo): ClickOutcome {
+        val alive = try { node.refresh() } catch (_: Exception) { false }
+        if (!alive) return ClickOutcome(false, emptyMap(), "That node is no longer on screen. Read the tree again.")
+        val r = Rect().also { node.getBoundsInScreen(it) }
+        val screen = ScreenCaptureManager.getScreenMetrics(this)
+        val box = UiVisibility.clip(UiVisibility.normalize(r.left, r.top, r.right, r.bottom), screen.width, screen.height)
+        if (!node.isVisibleToUser || box == null) {
+            return ClickOutcome(false, mapOf("matched" to describe(node)), "That node is not visible on screen. Scroll it into view first.")
+        }
+        val depth = clickableDepth(node)
+        if (depth != null) {
+            val target = ancestor(node, depth) ?: node
+            val info = mapOf("method" to "node", "matched" to describe(node), "clicked" to describe(target))
+            return if (act(target, AccessibilityNodeInfo.ACTION_CLICK)) ClickOutcome(true, info, null)
+            else ClickOutcome(false, info, takeFailure())
+        }
+        val x = (box.left + box.right) / 2
+        val y = (box.top + box.bottom) / 2
+        val info = mapOf("method" to "tap", "matched" to describe(node), "tapped" to listOf(x, y))
+        return if (tap(x, y)) ClickOutcome(true, info, null) else ClickOutcome(false, info, takeFailure())
     }
 
     private fun findNodesById(root: AccessibilityNodeInfo, viewId: String): List<AccessibilityNodeInfo> {

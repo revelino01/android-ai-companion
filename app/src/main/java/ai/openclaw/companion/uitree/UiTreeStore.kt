@@ -2,7 +2,7 @@ package ai.openclaw.companion.uitree
 
 /**
  * Keeps the nodes from the latest GET /ui so a client can act on a node by its id
- * (POST /ui/set) instead of a viewId, which many fields lack or share.
+ * (ui_click and ui_set steps in POST /batch) instead of a viewId, which many fields lack or share.
  *
  * Only the newest tree is kept. A request that names an older treeId is refused, because
  * the screen may have changed since that read. [T] is AccessibilityNodeInfo on the phone.
@@ -40,15 +40,4 @@ class UiTreeStore<T> {
         if (id < 0 || id >= snapshot.nodes.size) return Lookup.NoSuchNode(treeId, snapshot.nodes.size)
         return Lookup.Found(treeId, id, snapshot.nodes[id])
     }
-}
-
-/**
- * Checks a POST /ui/set body before anything touches the screen.
- * Returns an error message for a 400 answer, or null when the request is complete.
- */
-fun validateSetValue(treeId: String?, id: Int?, text: String?): String? = when {
-    treeId.isNullOrBlank() -> "Missing treeId. Read the tree with GET /ui first and pass its treeId."
-    id == null -> "Missing id. Pass the node's id from GET /ui."
-    text == null -> "Missing text. Pass \"text\": \"...\" (an empty string clears the field)."
-    else -> null
 }

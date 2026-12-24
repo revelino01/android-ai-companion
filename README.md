@@ -13,15 +13,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/` or `/health` | GET | Health check & service status |
 | `/ui` | GET | Accessibility tree as JSON. `filter=all` (full tree) or `filter=interactive` (actionable nodes only) is required (`?filter=all&depth=50&prune=true`) |
 | `/ui/find` | POST | Find nodes by `viewId` or `text` |
-| `/ui/click` | POST | Click by `viewId`, `text` or `x,y`; says which node it clicked, or why not |
-| `/ui/set` | POST | Set an editable node's text by `treeId` and node `id` from the latest `/ui` read (no tap, no keyboard) |
-| `/tap` | POST | Tap at `x,y` coordinates |
-| `/swipe` | POST | Swipe gesture (`x1, y1, x2, y2, duration`) |
-| `/longpress` | POST | Long press at `x,y` coordinates |
-| `/scroll` | POST | Scroll up/down by `viewId` or directional swipe |
-| `/press` | POST | Global key (`back`, `home`, `recents`, `notifications`, `quick_settings`, `power`, `enter`), or an editing key in the focused field on Android 13+ (`backspace`, `delete`, arrows, `select_all`, `paste`, ...; `repeat`) |
-| `/batch` | POST | Up to 8 fixed steps (tap, type, press, wait, parse) in one call, ending with a fresh parse |
-| `/type` | POST | Set text on field by `viewId`, or type into currently focused input; `mode: insert` types at the cursor (Android 13+) |
+| `/batch` | POST | **Every action on the screen**, alone or up to 8 in one call: `tap`, `longpress`, `swipe`, `scroll`, `type`, `press` (with `repeat`), `ui_click` (by text, `viewId` or node id), `ui_set` (fill a field by node id), `launch`, `wait`, `ui`, `parse`. Waits for the screen to settle after each action and ends with the screen it left (`after`: `ui` by default, `parse`, `screenshot` or `none`) |
 | `/intent` | POST | Launch app by package name or action intent |
 | `/notifications` | GET | Get recent active notifications |
 | `/notifications/dismiss` | POST | Dismiss a single notification by `key` |
@@ -35,12 +27,13 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/packages` | GET | List installed packages, a page at a time with a total (`?q=name&offset=0&limit=100&launchable=true`) |
 | `/screenshot` | GET | Screenshot capture (`?format=jpeg|png|webp&quality=80`) |
 | `/parse` | GET | Detect text and icons from screen pixels (on-device OmniParser V2; `-parse` APK only). `?format=lines` gives one compact line per element |
-| `/parse/tap` | POST | Tap an element from the latest parse by `parseId` and `id`; `409` if that parse is no longer the latest (`-parse` APK only) |
 | `/screenshot/grant` | GET | Request screen recording permission |
 | `/settings/system` | GET/POST/DELETE | System settings (read/write/delete) |
 | `/settings/secure` | GET/POST/DELETE | Secure settings — requires `WRITE_SECURE_SETTINGS` via ADB |
 | `/settings/global` | GET/POST/DELETE | Global settings — requires `WRITE_SECURE_SETTINGS` via ADB |
 | `/stop` | POST | Stop foreground service remotely |
+
+The single action routes (`/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set`, `/parse/tap`) were removed so that every agent, even a weak one, acts through `/batch` and gets the new screen back. They answer `410` with the `/batch` step to use instead.
 
 **App access** (in the app): block chosen apps or allow only chosen apps, and switch off SMS, contacts, call log, notifications, clipboard or settings changes. Every port obeys it at once and answers `403` (or status `4` on the binary ports) for anything off limits. Back, home and recents always work. While app limits are on, the API can't use Claw Companion's own screens.
 
@@ -88,7 +81,8 @@ The installer automatically:
    ```bash
    companion health
    companion ui interactive
-   companion tap 540 1200
+   companion batch '[{"ui_click":{"text":"Search"}},{"type":"hello"},{"press":"enter"}]'
+   companion tap 540 1200                  # a one-step batch; prints the screen it left
    companion screenshot screen.jpg
    companion parse --find "Play" --click   # -parse APK only
    companion parse --lines                 # then: companion parse-tap p41 7
@@ -131,21 +125,20 @@ curl -s http://localhost:18790/ | jq
 curl -s "http://localhost:18790/ui?filter=all&prune=true" | jq
 curl -s "http://localhost:18790/ui?filter=interactive" | jq
 
-# Fill field 12 from tree read u8 (409 if a newer read replaced it)
-curl -s -X POST http://localhost:18790/ui/set -H 'Content-Type: application/json' -d '{"treeId":"u8","id":12,"text":"hello"}'
-
+# Every action goes through /batch; the answer ends with the UI tree of the screen it left.
 # Tap coordinates
-curl -s -X POST http://localhost:18790/tap -H 'Content-Type: application/json' -d '{"x":540,"y":1200}'
+curl -s -X POST http://localhost:18790/batch -H 'Content-Type: application/json' -d '{"steps":[{"tap":{"x":540,"y":1200}}]}'
 
-# Find and click a button
-curl -s -X POST http://localhost:18790/ui/click -H 'Content-Type: application/json' -d '{"viewId":"com.android.settings:id/button"}'
+# Find and click a button, type, submit
+curl -s -X POST http://localhost:18790/batch -H 'Content-Type: application/json' \
+  -d '{"steps":[{"ui_click":{"text":"Search"}},{"type":"Hello from AI Companion!"},{"press":"enter"}]}'
 
-# Type text into currently active input field
-curl -s -X POST http://localhost:18790/type -H 'Content-Type: application/json' -d '{"text":"Hello from AI Companion!"}'
+# Fill field 12 from tree read u8 (409 on that step if a newer read replaced it)
+curl -s -X POST http://localhost:18790/batch -H 'Content-Type: application/json' -d '{"steps":[{"ui_set":{"treeId":"u8","id":12,"text":"hello"}}]}'
 
-# Press back or home
-curl -s -X POST http://localhost:18790/press -H 'Content-Type: application/json' -d '{"key":"back"}'
-curl -s -X POST http://localhost:18790/press -H 'Content-Type: application/json' -d '{"key":"home"}'
+# Press back twice, then go home, and skip the closing tree
+curl -s -X POST http://localhost:18790/batch -H 'Content-Type: application/json' \
+  -d '{"steps":[{"press":{"key":"back","repeat":2}},{"press":"home"}],"after":"none"}'
 
 # Read notifications
 curl -s http://localhost:18790/notifications | jq
@@ -158,8 +151,8 @@ curl -s "http://localhost:18790/screenshot?format=png" --output screenshot.png
 curl -s --max-time 120 http://localhost:18790/parse | jq
 curl -s --max-time 120 "http://localhost:18790/parse?format=lines"   # 7 icon "" @1148,238
 
-# Tap element 7 from parse p41 (409 if a newer parse replaced it)
-curl -s -X POST http://localhost:18790/parse/tap -H 'Content-Type: application/json' -d '{"parseId":"p41","id":7}'
+# Tap element 7 from parse p41 and parse again (409 on that step if a newer parse replaced it)
+curl -s -X POST http://localhost:18790/batch -H 'Content-Type: application/json' -d '{"steps":[{"tap":{"parseId":"p41","id":7}}],"after":"parse"}'
 
 # Launch an app
 curl -s -X POST http://localhost:18790/intent -H 'Content-Type: application/json' -d '{"package":"com.whatsapp"}'

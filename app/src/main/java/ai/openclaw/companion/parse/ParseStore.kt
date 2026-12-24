@@ -2,7 +2,7 @@ package ai.openclaw.companion.parse
 
 /**
  * Keeps the latest /parse result so a client can tap an element by its short id
- * (POST /parse/tap) instead of copying coordinates. Pure Kotlin, JVM testable.
+ * (a tap step in POST /batch) instead of copying coordinates. Pure Kotlin, JVM testable.
  *
  * Only the newest parse is kept. A tap that names an older parseId is refused, because
  * the screen may have changed since that parse. A parse also expires as soon as anything

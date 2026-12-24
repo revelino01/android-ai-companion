@@ -89,6 +89,27 @@ def search_nodes(node, query, query_type="any"):
         results.extend(search_nodes(child, query, query_type))
     return results
 
+AFTER_CHOICES = ["ui", "parse", "screenshot", "none"]
+
+def add_after_args(p):
+    """Every action runs through POST /batch, which ends with a look at the screen it left."""
+    p.add_argument("--after", choices=AFTER_CHOICES, default="ui",
+                   help="What the phone sends back after the action: ui (default, the interactive tree), "
+                        "parse (-parse APK), screenshot (base64 JPEG) or none")
+    p.add_argument("--all", action="store_true", help="With --after ui: the full tree instead of interactive nodes")
+
+def run_steps(base_url, steps, args):
+    """Sends steps to POST /batch, prints the answer and exits 1 when a step failed."""
+    body = {"steps": steps, "after": getattr(args, "after", "ui")}
+    if getattr(args, "all", False):
+        body["filter"] = "all"
+    # Parse steps, waits and settling add up, so allow a long timeout.
+    res = make_request(base_url, "/batch", method="POST", data=body, timeout=120)
+    print(json.dumps(res, indent=2))
+    if not res.get("success"):
+        sys.exit(1)
+    return res
+
 def main():
     parser = argparse.ArgumentParser(description="AI Companion Device Automation CLI")
     parser.add_argument("--url", default=DEFAULT_BASE_URL, help=f"Server base URL (default: {DEFAULT_BASE_URL})")
@@ -106,7 +127,7 @@ def main():
     ui_parser.add_argument("filter", choices=["all", "interactive"], help="Required, no default. all = full tree incl. display-only nodes (text, images, health/progress bars); interactive = only nodes you can tap, type into, scroll, check or adjust")
     ui_parser.add_argument("prune", nargs="?", choices=["true", "false"], default=None, help="With 'all': prune empty container nodes (true/false, default: true)")
     ui_parser.add_argument("--find", help="Find node by text, description, label, or viewId")
-    ui_parser.add_argument("--click", action="store_true", help="Click the first found match")
+    ui_parser.add_argument("--click", action="store_true", help="Click the first found match (a one-step batch: ui_click by its node id)")
     ui_parser.add_argument("--depth", type=int, default=50, help="Max tree depth (default: 50)")
     ui_parser.add_argument("--no-prune", action="store_true", help="With 'all': do not prune empty container nodes")
 
@@ -115,46 +136,53 @@ def main():
     ui_set_parser.add_argument("tree_id", metavar="treeId", help="treeId from the latest 'companion ui' output, e.g. u12")
     ui_set_parser.add_argument("node_id", metavar="id", type=int, help="Node id from that output")
     ui_set_parser.add_argument("text", help="Text to put in the field (\"\" clears it)")
+    add_after_args(ui_set_parser)
 
     # tap
-    tap_parser = subparsers.add_parser("tap", help="Tap screen coordinates")
+    tap_parser = subparsers.add_parser("tap", help="Tap screen coordinates (one-step batch)")
     tap_parser.add_argument("x", type=int, help="X coordinate")
     tap_parser.add_argument("y", type=int, help="Y coordinate")
+    add_after_args(tap_parser)
 
     # longpress
-    lp_parser = subparsers.add_parser("longpress", help="Long press at screen coordinates")
+    lp_parser = subparsers.add_parser("longpress", help="Long press at screen coordinates (one-step batch)")
     lp_parser.add_argument("x", type=int, help="X coordinate")
     lp_parser.add_argument("y", type=int, help="Y coordinate")
     lp_parser.add_argument("--duration", type=int, default=800, help="Duration in ms (default: 800)")
+    add_after_args(lp_parser)
 
     # swipe
-    swipe_parser = subparsers.add_parser("swipe", help="Perform a swipe gesture")
+    swipe_parser = subparsers.add_parser("swipe", help="Perform a swipe gesture (one-step batch)")
     swipe_parser.add_argument("x1", type=int, help="Start X")
     swipe_parser.add_argument("y1", type=int, help="Start Y")
     swipe_parser.add_argument("x2", type=int, help="End X")
     swipe_parser.add_argument("y2", type=int, help="End Y")
     swipe_parser.add_argument("duration_pos", nargs="?", type=int, default=None, metavar="duration", help="Optional positional duration in ms")
     swipe_parser.add_argument("--duration", type=int, default=300, help="Duration in ms (default: 300)")
+    add_after_args(swipe_parser)
 
     # scroll
-    scroll_parser = subparsers.add_parser("scroll", help="Scroll the screen or a container")
+    scroll_parser = subparsers.add_parser("scroll", help="Scroll the screen or a container (one-step batch)")
     scroll_parser.add_argument("direction", choices=["up", "down", "left", "right"], help="Scroll direction")
     scroll_parser.add_argument("view_id_pos", nargs="?", default=None, metavar="viewId", help="Optional target viewId container")
     scroll_parser.add_argument("--id", dest="view_id", help="Target viewId container to scroll")
+    add_after_args(scroll_parser)
 
     # type
-    type_parser = subparsers.add_parser("type", help="Type text into focused field or viewId")
+    type_parser = subparsers.add_parser("type", help="Type text into focused field or viewId (one-step batch)")
     type_parser.add_argument("text", help="Text to input")
     type_parser.add_argument("view_id_pos", nargs="?", default=None, metavar="viewId", help="Optional target viewId")
     type_parser.add_argument("--id", dest="view_id", help="Optional target viewId")
     type_parser.add_argument("--insert", action="store_true", help="Type at the cursor of the focused field and keep its text (Android 13+)")
+    add_after_args(type_parser)
 
     # press
-    press_parser = subparsers.add_parser("press", help="Press a navigation or hardware key")
+    press_parser = subparsers.add_parser("press", help="Press a navigation or hardware key (one-step batch)")
     press_parser.add_argument("key", help="back, home, recents, power, notifications, quick_settings, enter, or an editing key "
                               "(Android 13+): backspace, delete, left, right, up, down, tab, move_home, move_end, escape, "
                               "space, select_all, cut, copy, paste")
-    press_parser.add_argument("--repeat", type=int, default=1, help="Press an editing key this many times (default 1, at most 200)")
+    press_parser.add_argument("--repeat", type=int, default=1, help="Press the key this many times (default 1; editing keys at most 200, other keys at most 10)")
+    add_after_args(press_parser)
 
     # launch
     launch_parser = subparsers.add_parser("launch", help="Launch an app package or deep-link URI")
@@ -180,18 +208,23 @@ def main():
     # parse
     parse_parser = subparsers.add_parser("parse", help="Detect on-screen elements from pixels (on-device OmniParser V2)")
     parse_parser.add_argument("--find", help="Filter elements by OCR text (case-insensitive)")
-    parse_parser.add_argument("--click", action="store_true", help="Tap the first match (requires --find)")
+    parse_parser.add_argument("--click", action="store_true", help="Tap the first match (requires --find; a one-step batch)")
     parse_parser.add_argument("--lines", action="store_true", help="Compact output: one 'id type \"text\" @x,y' line per element")
 
     # parse-tap
-    parse_tap_parser = subparsers.add_parser("parse-tap", help="Tap an element by id from the latest parse")
+    parse_tap_parser = subparsers.add_parser("parse-tap", help="Tap an element by id from the latest parse (one-step batch)")
     parse_tap_parser.add_argument("parse_id", help="parseId from the latest parse, e.g. p41")
     parse_tap_parser.add_argument("id", type=int, help="Element id from that parse")
+    add_after_args(parse_tap_parser)
 
     # batch
-    batch_parser = subparsers.add_parser("batch", help="Run a short fixed sequence of steps in one call (max 8)")
-    batch_parser.add_argument("steps", help='JSON list of steps, e.g. \'[{"type":"hi"},{"press":"enter"}]\'')
-    batch_parser.add_argument("--no-parse", action="store_true", help="Skip the parse at the end")
+    batch_parser = subparsers.add_parser("batch", help="Run up to 8 actions in one call; the answer ends with the screen they left")
+    batch_parser.add_argument("steps", help='JSON list of steps, e.g. \'[{"ui_click":{"text":"Search"}},{"type":"hi"},{"press":"enter"}]\', '
+                              'or a whole body {"steps":[...],"after":"ui"}')
+    add_after_args(batch_parser)
+    batch_parser.add_argument("--settle", default=None,
+                              help="Longest wait in ms for the screen to go quiet after each action (default 1000), or 'off'")
+    batch_parser.add_argument("--no-parse", action="store_true", help=argparse.SUPPRESS)  # old name for --after none
 
     # notifications
     notif_parser = subparsers.add_parser("notifications", help="Read or manage notifications")
@@ -255,47 +288,38 @@ def main():
 
             if args.click:
                 target = matches[0]
-                if target.get("center"):
-                    cx, cy = target["center"]
-                    click_res = make_request(base_url, "/tap", method="POST", data={"x": cx, "y": cy})
-                    print(f"Clicked center ({cx}, {cy}): {click_res.get('success')}")
-                elif target.get("viewId"):
-                    click_res = make_request(base_url, "/ui/click", method="POST", data={"viewId": target["viewId"]})
-                    print(f"Clicked viewId {target['viewId']}: {click_res.get('success')}")
+                click_res = make_request(base_url, "/batch", method="POST", timeout=120, data={
+                    "steps": [{"ui_click": {"treeId": tree.get("treeId"), "id": target["id"]}}],
+                    "after": "none"
+                })
+                if not click_res.get("success"):
+                    print(json.dumps(click_res, indent=2))
+                    sys.exit(1)
+                print(f"Clicked node {target['id']} of {tree.get('treeId')}: True")
         else:
             print(json.dumps(tree, indent=2))
 
     elif args.command == "ui-set":
-        res = make_request(base_url, "/ui/set", method="POST", data={
-            "treeId": args.tree_id, "id": args.node_id, "text": args.text
-        })
-        print(json.dumps(res, indent=2))
-        if not res.get("success"):
-            sys.exit(1)
+        run_steps(base_url, [{"ui_set": {"treeId": args.tree_id, "id": args.node_id, "text": args.text}}], args)
 
     elif args.command == "tap":
-        res = make_request(base_url, "/tap", method="POST", data={"x": args.x, "y": args.y})
-        print(json.dumps(res, indent=2))
+        run_steps(base_url, [{"tap": {"x": args.x, "y": args.y}}], args)
 
     elif args.command == "longpress":
-        res = make_request(base_url, "/longpress", method="POST", data={
-            "x": args.x, "y": args.y, "duration": args.duration
-        })
-        print(json.dumps(res, indent=2))
+        run_steps(base_url, [{"longpress": {"x": args.x, "y": args.y, "duration": args.duration}}], args)
 
     elif args.command == "swipe":
         duration = args.duration_pos if args.duration_pos is not None else args.duration
-        res = make_request(base_url, "/swipe", method="POST", data={
+        run_steps(base_url, [{"swipe": {
             "x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2, "duration": duration
-        })
-        print(json.dumps(res, indent=2))
+        }}], args)
 
     elif args.command == "scroll":
         view_id = args.view_id or args.view_id_pos
-        res = make_request(base_url, "/scroll", method="POST", data={
-            "direction": args.direction, "viewId": view_id
-        })
-        print(json.dumps(res, indent=2))
+        step = {"direction": args.direction}
+        if view_id:
+            step["viewId"] = view_id
+        run_steps(base_url, [{"scroll": step}], args)
 
     elif args.command == "type":
         data = {"text": args.text}
@@ -304,15 +328,13 @@ def main():
             data["viewId"] = view_id
         if args.insert:
             data["mode"] = "insert"
-        res = make_request(base_url, "/type", method="POST", data=data)
-        print(json.dumps(res, indent=2))
+        run_steps(base_url, [{"type": data}], args)
 
     elif args.command == "press":
         data = {"key": args.key}
         if args.repeat != 1:
             data["repeat"] = args.repeat
-        res = make_request(base_url, "/press", method="POST", data=data)
-        print(json.dumps(res, indent=2))
+        run_steps(base_url, [{"press": data}], args)
 
     elif args.command == "launch":
         pkg = args.package
@@ -384,7 +406,8 @@ def main():
         if args.click:
             parse_id = res["data"]["parseId"]
             target = matches[0]
-            click_res = make_request(base_url, "/parse/tap", method="POST", data={"parseId": parse_id, "id": target["id"]})
+            click_res = make_request(base_url, "/batch", method="POST", timeout=120, data={
+                "steps": [{"tap": {"parseId": parse_id, "id": target["id"]}}], "after": "none"})
             if not click_res.get("success"):
                 print(json.dumps(click_res, indent=2))
                 sys.exit(1)
@@ -392,10 +415,7 @@ def main():
             print(f"Clicked element {target['id']} of {parse_id} at ({cx}, {cy}): True")
 
     elif args.command == "parse-tap":
-        res = make_request(base_url, "/parse/tap", method="POST", data={"parseId": args.parse_id, "id": args.id})
-        print(json.dumps(res, indent=2))
-        if not res.get("success"):
-            sys.exit(1)
+        run_steps(base_url, [{"tap": {"parseId": args.parse_id, "id": args.id}}], args)
 
     elif args.command == "batch":
         try:
@@ -404,9 +424,19 @@ def main():
             print(json.dumps({"success": False, "error": f"steps is not valid JSON: {e}"}, indent=2))
             sys.exit(1)
         body = steps if isinstance(steps, dict) else {"steps": steps}
-        if args.no_parse:
-            body["parse"] = False
-        # Parse steps and waits add up, so allow a long timeout.
+        if "after" not in body:
+            body["after"] = "none" if args.no_parse else args.after
+        if args.all and "filter" not in body:
+            body["filter"] = "all"
+        if args.settle is not None and "settle" not in body:
+            if args.settle.lower() in ("off", "false", "0"):
+                body["settle"] = False
+            else:
+                try:
+                    body["settle"] = int(args.settle)
+                except ValueError:
+                    batch_parser.error("--settle takes milliseconds or 'off'")
+        # Parse steps, waits and settling add up, so allow a long timeout.
         res = make_request(base_url, "/batch", method="POST", data=body, timeout=120)
         print(json.dumps(res, indent=2))
         if not res.get("success"):

@@ -35,6 +35,14 @@ json_escape() {
     '
 }
 
+# Every action is one step of POST /batch; the answer ends with the screen it left (the UI tree).
+run_step() {
+    printf '{"steps":[%s]}' "$1" | curl -s --max-time 120 -X POST "${BASE_URL}/batch" \
+        -H "Content-Type: application/json" \
+        --data-binary @-
+    echo ""
+}
+
 usage() {
     cat << 'EOF'
 AI Companion CLI Helper (Bash/curl)
@@ -62,7 +70,7 @@ Commands:
   screenshot [output.jpg]    Capture device screenshot
   parse [lines]              Detect on-screen elements from pixels (lines: compact output)
   parse-tap <parseId> <id>   Tap an element by id from the latest parse
-  batch '<json steps>'       Run up to 8 fixed steps in one call
+  batch '<json steps>'       Run up to 8 actions in one call; ends with the screen they left
   notifications              List recent active notifications
   clipboard [text]           Get or set clipboard contents
   sms [limit]                Read recent SMS messages (default 25)
@@ -104,20 +112,14 @@ case "$CMD" in
             ''|*[!0-9]*) echo "id must be a number"; exit 1 ;;
         esac
         PAYLOAD=$(printf '{"treeId":%s,"id":%s,"text":%s}' "$(json_escape "$1")" "$2" "$(json_escape "$3")")
-        curl -s -X POST "${BASE_URL}/ui/set" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
-        echo ""
+        run_step "{\"ui_set\":$PAYLOAD}"
         ;;
     tap)
         if [ -z "$1" ] || [ -z "$2" ]; then
             echo "Usage: companion.sh tap <x> <y>"
             exit 1
         fi
-        curl -s -X POST "${BASE_URL}/tap" \
-            -H "Content-Type: application/json" \
-            -d "{\"x\":$1,\"y\":$2}"
-        echo ""
+        run_step "{\"tap\":{\"x\":$1,\"y\":$2}}"
         ;;
     swipe)
         if [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ] || [ -z "$4" ]; then
@@ -125,30 +127,21 @@ case "$CMD" in
             exit 1
         fi
         DURATION="${5:-300}"
-        curl -s -X POST "${BASE_URL}/swipe" \
-            -H "Content-Type: application/json" \
-            -d "{\"x1\":$1,\"y1\":$2,\"x2\":$3,\"y2\":$4,\"duration\":$DURATION}"
-        echo ""
+        run_step "{\"swipe\":{\"x1\":$1,\"y1\":$2,\"x2\":$3,\"y2\":$4,\"duration\":$DURATION}}"
         ;;
     scroll)
         if [ -z "$1" ]; then
             echo "Usage: companion.sh scroll <up|down|left|right>"
             exit 1
         fi
-        curl -s -X POST "${BASE_URL}/scroll" \
-            -H "Content-Type: application/json" \
-            -d "{\"direction\":\"$1\"}"
-        echo ""
+        run_step "{\"scroll\":$(json_escape "$1")}"
         ;;
     press)
         if [ -z "$1" ]; then
             echo "Usage: companion.sh press <back|home|recents|power|notifications|quick_settings|enter|backspace|delete|left|right|select_all|...>"
             exit 1
         fi
-        curl -s -X POST "${BASE_URL}/press" \
-            -H "Content-Type: application/json" \
-            -d "{\"key\":\"$1\"}"
-        echo ""
+        run_step "{\"press\":$(json_escape "$1")}"
         ;;
     type)
         if [ -z "$1" ]; then
@@ -162,10 +155,7 @@ case "$CMD" in
         else
             PAYLOAD=$(printf '{"text":%s}' "$(json_escape "$TEXT")")
         fi
-        curl -s -X POST "${BASE_URL}/type" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
-        echo ""
+        run_step "{\"type\":$PAYLOAD}"
         ;;
     launch)
         if [ -z "$1" ]; then
@@ -197,7 +187,7 @@ case "$CMD" in
         ;;
     batch)
         if [ -z "${1:-}" ]; then
-            echo "Usage: companion.sh batch '[{\"type\":\"hi\"},{\"press\":\"enter\"}]'"
+            echo "Usage: companion.sh batch '[{\"ui_click\":{\"text\":\"Search\"}},{\"type\":\"hi\"},{\"press\":\"enter\"}]'"
             exit 1
         fi
         case "$1" in
@@ -216,10 +206,7 @@ case "$CMD" in
         fi
         case "$1" in *[!A-Za-z0-9]*) echo "parseId must be letters and digits, e.g. p41" >&2; exit 1 ;; esac
         case "$2" in *[!0-9]*) echo "id must be a number" >&2; exit 1 ;; esac
-        curl -s -X POST "${BASE_URL}/parse/tap" \
-            -H "Content-Type: application/json" \
-            -d "{\"parseId\":\"$1\",\"id\":$2}"
-        echo ""
+        run_step "{\"tap\":{\"parseId\":\"$1\",\"id\":$2}}"
         ;;
     screenshot)
         OUT="${1:-screenshot.jpg}"

@@ -1,7 +1,7 @@
 package ai.openclaw.companion.server
 
 /**
- * Editing keys for POST /press, sent to the focused text field through Android 13's
+ * Editing keys for the press step of POST /batch, sent to the focused text field through Android 13's
  * accessibility input method. Pure Kotlin so the names can be tested off the phone.
  */
 object EditKeys {
@@ -35,6 +35,6 @@ object EditKeys {
     /** null when [name] is not an editing key. "home" stays the home button, not line start. */
     fun resolve(name: String): Key? = aliases[name.trim().lowercase().replace('-', '_').replace(' ', '_')]
 
-    /** The names /press lists for editing keys, for error messages and docs. */
+    /** The names the press step lists for editing keys, for error messages and docs. */
     val NAMES: List<String> = Key.values().map { it.name.lowercase() }
 }

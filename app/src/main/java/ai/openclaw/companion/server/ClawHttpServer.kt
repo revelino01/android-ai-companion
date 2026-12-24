@@ -25,7 +25,6 @@ import ai.openclaw.companion.service.ClawForegroundService
 import ai.openclaw.companion.service.ClawNotificationListener
 import ai.openclaw.companion.service.ScreenCaptureManager
 import ai.openclaw.companion.uitree.UiTreeStore
-import ai.openclaw.companion.uitree.validateSetValue
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import fi.iki.elonen.NanoHTTPD
@@ -43,11 +42,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         private const val MAX_BODY_BYTES = 4 * 1024 * 1024
 
         /** Routes that see or control the app on screen; App access limits apply to them. */
-        private val APP_ROUTES = setOf(
-            "/ui", "/ui/find", "/ui/click", "/ui/set",
-            "/tap", "/swipe", "/longpress", "/scroll", "/type",
-            "/screenshot", "/parse", "/parse/tap"
-        )
+        private val APP_ROUTES = setOf("/ui", "/ui/find", "/screenshot", "/parse")
     }
 
     private val gson = Gson()
@@ -94,20 +89,9 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 // ─── UI Tree ────────────────────────────────
                 uri == "/ui" && method == Method.GET -> getUiTree(params)
                 uri == "/ui/find" && method == Method.POST -> findNode(session)
-                uri == "/ui/click" && method == Method.POST -> clickNode(session)
-                uri == "/ui/set" && method == Method.POST -> setNodeValue(session)
 
-                // ─── Gestures ──────────────────────────────
-                uri == "/tap" && method == Method.POST -> tap(session)
-                uri == "/swipe" && method == Method.POST -> swipe(session)
-                uri == "/longpress" && method == Method.POST -> longPress(session)
-                uri == "/scroll" && method == Method.POST -> scroll(session)
-
-                // ─── Global Actions ─────────────────────────
-                uri == "/press" && method == Method.POST -> pressKey(session)
-
-                // ─── Input ──────────────────────────────────
-                uri == "/type" && method == Method.POST -> typeText(session)
+                // ─── Single actions: removed, use /batch ────
+                uri in removedRoutes -> removedRoute(uri)
 
                 // ─── Intents ────────────────────────────────
                 uri == "/intent" && method == Method.POST -> launchIntent(session)
@@ -119,9 +103,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
                 // ─── Screen Parsing (OmniParser V2) ─────────
                 uri == "/parse" && method == Method.GET -> parseScreen(params)
-                uri == "/parse/tap" && method == Method.POST -> parseTap(session)
 
-                // ─── Batch (short fixed sequences) ──────────
+                // ─── Batch (every action on the screen) ─────
                 uri == "/batch" && method == Method.POST -> runBatch(session)
 
                 // ─── Notifications ──────────────────────────
@@ -167,7 +150,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
     // ─── App access ───────────────────────────────────────────
 
     /**
-     * Limits set on Claw Companion's App access screen. /press, /intent and /batch check
+     * Limits set on Claw Companion's App access screen. /intent and /batch check
      * inside, because back/home/recents and the app being opened need their own rules.
      */
     private fun accessGate(uri: String, method: Method): Response? {
@@ -194,18 +177,23 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             is UiTreeFilter.Parsed.Error -> return errorResponse(400, parsed.message)
             is UiTreeFilter.Parsed.Ok -> parsed.mode
         }
-
         val service = ClawAccessibilityService.instance
             ?: return errorResponse(503, "Accessibility service not enabled")
-
         val maxDepth = params["depth"]?.toIntOrNull() ?: 50
-        // Every node read gets an "id" (its index here), kept with the treeId for POST /ui/set.
+        val prune = params["prune"]?.toBooleanStrictOrNull() ?: false
+        return json(ApiResponse(true, readUiTree(service, mode, maxDepth, prune)))
+    }
+
+    /**
+     * Reads the tree and keeps its nodes under a new treeId, for ui_click and ui_set in /batch.
+     * Shared by GET /ui and /batch. Every node read gets an "id" (its index here).
+     */
+    private fun readUiTree(
+        service: ClawAccessibilityService, mode: UiTreeFilter.Mode, maxDepth: Int = 50, prune: Boolean = false
+    ): Map<String, Any?> {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         val treeMap = when (mode) {
-            UiTreeFilter.Mode.ALL -> {
-                val prune = params["prune"]?.toBooleanStrictOrNull() ?: false
-                service.dumpUiMap(maxDepth, prune, nodes)
-            }
+            UiTreeFilter.Mode.ALL -> service.dumpUiMap(maxDepth, prune, nodes)
             // prune does not apply: non-interactive nodes are dropped anyway, and their
             // text is still needed to label clickable containers.
             UiTreeFilter.Mode.INTERACTIVE -> UiTreeFilter.interactiveOnly(service.dumpUiMap(maxDepth, false, nodes))
@@ -213,47 +201,43 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         val treeId = uiTreeStore.store(nodes)
         val data = linkedMapOf<String, Any?>("treeId" to treeId, "app" to service.foreground())
         data.putAll(treeMap)
-        return json(ApiResponse(true, data))
+        return data
     }
 
-    /** POST /ui/set {"treeId":"u3","id":12,"text":"hello"}: fill a field by its node, no tap or keyboard. */
-    private fun setNodeValue(session: IHTTPSession): Response {
-        val req = parseBody(session, SetValueRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        validateSetValue(req.treeId, req.id, req.text)?.let { return errorResponse(400, it) }
-        val treeId = req.treeId!!
-        val id = req.id!!
-        val text = req.text!!
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val node = when (val found = uiTreeStore.lookup(treeId, id)) {
-            is UiTreeStore.Lookup.Found -> found.node
-            is UiTreeStore.Lookup.Stale -> return errorResponse(
-                409,
-                if (found.latestTreeId == null) "No UI tree read yet. Call GET /ui first."
-                else "UI tree $treeId is not the latest (${found.latestTreeId}). Read the tree again."
-            )
-            is UiTreeStore.Lookup.NoSuchNode -> return errorResponse(
-                400,
+    /** A node of the latest tree read, or why it can't be used. */
+    private fun treeNode(treeId: String, id: Int): Pair<AccessibilityNodeInfo?, BatchRunner.Outcome?> =
+        when (val found = uiTreeStore.lookup(treeId, id)) {
+            is UiTreeStore.Lookup.Found -> found.node to null
+            is UiTreeStore.Lookup.Stale -> null to BatchRunner.Outcome(false, error =
+                if (found.latestTreeId == null) "No UI tree read yet. Read it with GET /ui or a {\"ui\":true} step first."
+                else "UI tree $treeId is not the latest (${found.latestTreeId}). Read the tree again.", status = 409)
+            is UiTreeStore.Lookup.NoSuchNode -> null to BatchRunner.Outcome(false, error =
                 if (found.count == 0) "$treeId has no nodes. Read the tree again."
-                else "No node $id in $treeId (ids 0..${found.count - 1})."
-            )
+                else "No node $id in $treeId (ids 0..${found.count - 1}).", status = 400)
         }
 
+    private fun setTreeNode(service: ClawAccessibilityService, treeId: String, id: Int, text: String): BatchRunner.Outcome {
+        val (node, problem) = treeNode(treeId, id)
+        if (node == null) return problem!!
         return when (val result = service.setNodeText(node, text)) {
-            is ClawAccessibilityService.SetNodeTextResult.Done -> json(ApiResponse(true, linkedMapOf<String, Any?>(
-                "treeId" to treeId,
-                "id" to id,
+            is ClawAccessibilityService.SetNodeTextResult.Done -> BatchRunner.Outcome(true, linkedMapOf(
                 "text" to result.text,
                 "password" to result.password
-            )))
+            ))
             ClawAccessibilityService.SetNodeTextResult.Gone ->
-                errorResponse(409, "Node $id is no longer on screen. Read the tree again.")
+                BatchRunner.Outcome(false, error = "Node $id is no longer on screen. Read the tree again.", status = 409)
             is ClawAccessibilityService.SetNodeTextResult.NotEditable ->
-                errorResponse(400, "Node $id (${result.className}) is not editable.")
+                BatchRunner.Outcome(false, error = "Node $id (${result.className}) is not editable.", status = 400)
             ClawAccessibilityService.SetNodeTextResult.Failed ->
-                errorResponse(500, "The app refused to set text on node $id. Tap the field and use /type instead.")
+                BatchRunner.Outcome(false, error = "The app refused to set text on node $id. Tap the field and use a type step instead.", status = 500)
         }
+    }
+
+    private fun clickTreeNode(service: ClawAccessibilityService, treeId: String, id: Int): BatchRunner.Outcome {
+        val (node, problem) = treeNode(treeId, id)
+        if (node == null) return problem!!
+        val out = service.clickTreeNode(node)
+        return BatchRunner.Outcome(out.success, out.data, out.error)
     }
 
     private fun findNode(session: IHTTPSession): Response {
@@ -296,108 +280,26 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         return json(ApiResponse(true, results))
     }
 
-    /**
-     * A finished action: on failure, success is false (still HTTP 200, as before) and "error"
-     * says why, from the service's reason or [fallback].
-     */
-    private fun done(ok: Boolean, data: Any? = null, fallback: String = "The action was not performed."): Response =
-        if (ok) json(ApiResponse(true, data))
-        else json(ApiResponse(false, data, ClawAccessibilityService.takeFailure() ?: fallback))
+    // ─── Removed action routes ────────────────────────────────
 
-    private fun clickNode(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
+    /** Single action routes that were replaced by POST /batch, with the step to use instead. */
+    private val removedRoutes = mapOf(
+        "/tap" to """{"tap":{"x":540,"y":1200}}""",
+        "/swipe" to """{"swipe":{"x1":540,"y1":1800,"x2":540,"y2":600,"duration":300}}""",
+        "/longpress" to """{"longpress":{"x":540,"y":1200,"duration":800}}""",
+        "/scroll" to """{"scroll":"down"}""",
+        "/press" to """{"press":"back"} or {"press":{"key":"backspace","repeat":3}}""",
+        "/type" to """{"type":"hello"} or {"type":{"text":"hello","viewId":"...","mode":"insert"}}""",
+        "/ui/click" to """{"ui_click":{"text":"Send"}} or {"ui_click":{"treeId":"u7","id":4}}""",
+        "/ui/set" to """{"ui_set":{"treeId":"u7","id":4,"text":"hello"}}""",
+        "/parse/tap" to """{"tap":{"parseId":"p41","id":7}}"""
+    )
 
-        val req = parseBody(session, ClickRequest::class.java) ?: return errorResponse(400, "Invalid request")
+    private fun removedRoute(uri: String): Response = errorResponse(410,
+        "$uri was removed: every action goes through POST /batch now, even a single one. " +
+        "Send {\"steps\":[${removedRoutes[uri]}]}. The answer ends with the screen it left (\"after\":\"ui\" by default).")
 
-        if (req.viewId != null || req.text != null) {
-            val out = service.clickMatching(req.viewId, req.text)
-            return json(ApiResponse(out.success, out.data, out.error))
-        }
-        if (req.x == null || req.y == null) return errorResponse(400, "Provide viewId, text, or x,y coordinates")
-        return done(service.tap(req.x, req.y), mapOf("method" to "tap", "tapped" to listOf(req.x, req.y)))
-    }
-
-    // ─── Gestures ─────────────────────────────────────────────
-
-    private fun tap(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, TapRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val duration = req.duration ?: 50L
-        val async = req.async ?: false
-        val success = service.tap(req.x, req.y, duration, async)
-        return done(success, mapOf("x" to req.x, "y" to req.y, "duration" to duration, "async" to async))
-    }
-
-    private fun swipe(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, SwipeRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val duration = req.duration ?: 300L
-        val async = req.async ?: false
-        val success = service.swipe(req.x1, req.y1, req.x2, req.y2, duration, async)
-        return done(success)
-    }
-
-    private fun longPress(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, TapRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val duration = req.duration ?: 500L
-        val async = req.async ?: false
-        val success = service.longPress(req.x, req.y, duration, async)
-        return done(success)
-    }
-
-    private fun scroll(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, ScrollRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val dirStr = (req.direction ?: "down").lowercase()
-        val direction = if (dirStr == "up" || dirStr == "left")
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-
-        if (dirStr !in ScrollGesture.DIRECTIONS) {
-            return errorResponse(400, "Unknown scroll direction: $dirStr (use up, down, left or right)")
-        }
-
-        // "down" means the same with or without a viewId: bring the content below into view.
-        val success = if (req.viewId != null) {
-            service.scrollNode(req.viewId, direction)
-        } else {
-            val dims = ScreenCaptureManager.getScreenMetrics(context)
-            val s = ScrollGesture.forDirection(dirStr, dims.width, dims.height)!!
-            service.swipe(s.x1, s.y1, s.x2, s.y2)
-        }
-        return done(success, mapOf(
-            "direction" to dirStr,
-            "method" to if (req.viewId != null) "node" else "swipe"
-        ))
-    }
-
-    // ─── Global Actions ───────────────────────────────────────
-
-    private fun pressKey(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, PressRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val key = req.key ?: return errorResponse(400, "Missing key")
-        if (!AccessSettings.current(context).isEscapeKey(key)) {
-            AccessGate.appBlocked(context)?.let { return errorResponse(403, it) }
-        }
-        val success = pressByName(service, key, req.repeat ?: 1) ?: return errorResponse(400,
-            "Unknown key: $key. Use back, home, recents, notifications, quick_settings, power, enter, or an editing key: ${EditKeys.NAMES.joinToString(", ")}.")
-        return done(success, mapOf("key" to key.lowercase()), "Android did not perform $key.")
-    }
-
-    /** Shared by /press and /batch. Returns null for an unknown key name. */
+    /** Used by /batch. Returns null for an unknown key name. */
     private fun pressByName(service: ClawAccessibilityService, key: String, repeat: Int = 1): Boolean? =
         when (key.lowercase()) {
             "back" -> service.pressBack()
@@ -410,72 +312,41 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             else -> EditKeys.resolve(key)?.let { service.pressEditKey(it, repeat) }
         }
 
-    // ─── Text Input ────────────────────────────────────────────
-
-    private fun typeText(session: IHTTPSession): Response {
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, TypeRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val text = req.text ?: return errorResponse(400, "Missing text")
-
-        when (req.mode?.lowercase()) {
-            null, "replace" -> {}
-            "insert" -> {
-                if (req.viewId != null) return errorResponse(400, "mode insert types into the focused field; leave out viewId (click the field first).")
-                return done(service.insertText(text), mapOf("method" to "insert"))
-            }
-            else -> return errorResponse(400, "Unknown mode: ${req.mode} (use replace or insert)")
-        }
-        val success = if (req.viewId != null) {
-            service.setText(req.viewId, text)
-        } else {
-            // First attempt to type directly into currently focused input field
-            val typed = service.typeIntoFocusedNode(text)
-            if (!typed) {
-                // Fallback: set primary clip, unless clipboard access is turned off
-                if (AccessGate.featureBlocked(context, AccessPolicy.Feature.CLIPBOARD) != null) {
-                    return errorResponse(403, "No focused text field, and the clipboard fallback is turned off in Claw Companion's App access settings.")
-                }
-                ClawAccessibilityService.clearFailure()
-                setClipboardText(text)
-                return json(ApiResponse(true, mapOf(
-                    "method" to "clipboard",
-                    "note" to "No text field had focus, so the text was copied to the clipboard instead. Tap a field and paste, or click the field and type again."
-                )))
-            }
-            true
-        }
-        return done(success, mapOf("method" to if (req.viewId != null) "node" else "focused"))
-    }
-
     // ─── Intents ───────────────────────────────────────────────
 
     private fun launchIntent(session: IHTTPSession): Response {
         val req = parseBody(session, IntentRequest::class.java) ?: return errorResponse(400, "Invalid request")
+        val spec = BatchRunner.Launch(req.`package`, req.uri, req.action, req.className, req.extras ?: emptyMap())
+        val out = launch(spec)
+        return if (out.ok) json(ApiResponse(true, out.data))
+        else errorResponse(out.status ?: 400, out.error ?: "Failed to launch")
+    }
 
+    /** Starts an activity for /intent and the launch step of /batch. */
+    private fun launch(req: BatchRunner.Launch): BatchRunner.Outcome {
+        fun bad(msg: String, status: Int = 400) = BatchRunner.Outcome(false, error = msg, status = status)
         try {
             val intent = when {
                 req.action != null -> Intent(req.action).apply {
                     req.uri?.let { data = Uri.parse(it) }
                 }
                 req.uri != null -> Intent(Intent.ACTION_VIEW, Uri.parse(req.uri))
-                req.`package` != null -> {
-                    context.packageManager.getLaunchIntentForPackage(req.`package`)
+                req.pkg != null -> {
+                    context.packageManager.getLaunchIntentForPackage(req.pkg)
                         ?: Intent(Intent.ACTION_MAIN).apply {
                             addCategory(Intent.CATEGORY_LAUNCHER)
-                            setPackage(req.`package`)
+                            setPackage(req.pkg)
                         }
                 }
-                else -> return errorResponse(400, "Provide action, uri, or package")
+                else -> return bad("Provide action, uri, or package")
             }
 
-            req.`package`?.let { intent.setPackage(it) }
+            req.pkg?.let { intent.setPackage(it) }
             req.className?.let { cls ->
-                val pkg = req.`package` ?: return errorResponse(400, "Provide package when specifying className")
+                val pkg = req.pkg ?: return bad("Provide package when specifying className")
                 intent.component = ComponentName(pkg, cls)
             }
-            req.extras?.forEach { (key, value) ->
+            req.extras.forEach { (key, value) ->
                 intent.putExtra(key, value)
             }
 
@@ -485,19 +356,20 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                     ?: context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
                         ?.activityInfo?.packageName
                         ?.takeIf { it != "android" }   // the app chooser: the app picked there is checked once it opens
-                AccessGate.launchBlocked(context, target)?.let { return errorResponse(403, it) }
+                AccessGate.launchBlocked(context, target)?.let { return bad(it, 403) }
             }
             ClawAccessibilityService.noteAction()
             context.startActivity(intent)
-            return json(ApiResponse(true, mapOf(
+            return BatchRunner.Outcome(true, linkedMapOf(
                 "action" to (intent.action ?: ""),
                 "uri" to (req.uri ?: ""),
-                "package" to (req.`package` ?: "")
-            )))
+                "package" to (req.pkg ?: "")
+            ))
         } catch (e: Exception) {
-            return errorResponse(400, "Failed to launch: ${e.message}")
+            return bad("Failed to launch: ${e.message}")
         }
     }
+
 
     // ─── Screenshot ────────────────────────────────────────────
 
@@ -689,7 +561,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             bitmap.recycle()
         }
 
-        // Kept on the phone so POST /parse/tap can tap an element by id.
+        // Kept on the phone so a /batch tap step can tap an element by its id.
         return ParseRun.Ok(parseStore.store(dims.width, dims.height, System.currentTimeMillis() - startedMs, items, actionSeq))
     }
 
@@ -709,44 +581,6 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
     )
 
-    private fun parseTap(session: IHTTPSession): Response {
-        if (!ScreenParser.AVAILABLE) {
-            return errorResponse(501, "This build has no screen parser. Install the -parse APK.")
-        }
-        val service = ClawAccessibilityService.instance
-            ?: return errorResponse(503, "Accessibility service not enabled")
-
-        val req = parseBody(session, ParseTapRequest::class.java) ?: return errorResponse(400, "Invalid request")
-        val parseId = req.parseId ?: return errorResponse(400, "Missing parseId")
-        val id = req.id ?: return errorResponse(400, "Missing id")
-
-        return when (val found = parseStore.lookup(parseId, id, ClawAccessibilityService.actionSeq)) {
-            is ParseStore.Lookup.Expired -> errorResponse(409, ParseStore.expiredMessage(found.parseId))
-            is ParseStore.Lookup.Stale -> errorResponse(
-                409,
-                if (found.latestParseId == null) "No parse on record, call GET /parse first"
-                else "Screen changed, parse again ($parseId is not the latest parse)"
-            )
-            is ParseStore.Lookup.NoSuchElement -> errorResponse(
-                400,
-                if (found.count == 0) "$parseId found no elements"
-                else "No element $id in $parseId (ids are 0 to ${found.count - 1})"
-            )
-            is ParseStore.Lookup.Found -> {
-                val item = found.item
-                val success = service.tap(item.centerX, item.centerY)
-                json(ApiResponse(success, mapOf(
-                    "parseId" to found.parseId,
-                    "id" to item.id,
-                    "type" to item.type,
-                    "text" to item.text,
-                    "x" to item.centerX,
-                    "y" to item.centerY
-                )))
-            }
-        }
-    }
-
     // ─── Batch ────────────────────────────────────────────────
 
     private fun runBatch(session: IHTTPSession): Response {
@@ -761,18 +595,71 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
 
         val runner = BatchRunner(object : BatchRunner.Device {
             override val parseAvailable: Boolean get() = ScreenParser.AVAILABLE
-            override fun blockedFor(step: BatchRunner.Step?): String? =
-                if (step is BatchRunner.Step.Press && AccessSettings.current(context).isEscapeKey(step.key)) null
-                else AccessGate.appBlocked(context)
-            override fun tap(x: Int, y: Int): Boolean = service.tap(x, y)
-            override fun press(key: String): Boolean? = pressByName(service, key)
-            override fun lastFailure(): String? = ClawAccessibilityService.takeFailure()
-            override fun type(text: String): Boolean = service.typeIntoFocusedNode(text)
-            override fun sleep(ms: Long) = Thread.sleep(ms)
-            override fun parse(): BatchRunner.ParseOutcome = when (val r = runParse()) {
-                is ParseRun.Ok -> BatchRunner.ParseOutcome.Ok(r.snapshot.parseId, parseJson(r.snapshot))
-                is ParseRun.Err -> BatchRunner.ParseOutcome.Failed(r.message)
+            override fun blockedFor(step: BatchRunner.Step?): String? = when {
+                step is BatchRunner.Step.Press && AccessSettings.current(context).isEscapeKey(step.key) -> null
+                // launch checks the app being opened, like /intent.
+                step is BatchRunner.Step.Open -> null
+                else -> AccessGate.appBlocked(context)
             }
+            override fun tap(x: Int, y: Int): Boolean = service.tap(x, y)
+            override fun longPress(x: Int, y: Int, durationMs: Long): Boolean = service.longPress(x, y, durationMs)
+            override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+                service.swipe(x1, y1, x2, y2, durationMs)
+            override fun scroll(direction: String, viewId: String?): Boolean {
+                // "down" means the same with or without a viewId: bring the content below into view.
+                if (viewId != null) {
+                    val action = if (direction == "up" || direction == "left") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                        else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    return service.scrollNode(viewId, action)
+                }
+                val dims = ScreenCaptureManager.getScreenMetrics(context)
+                val s = ScrollGesture.forDirection(direction, dims.width, dims.height) ?: return false
+                return service.swipe(s.x1, s.y1, s.x2, s.y2)
+            }
+            override fun press(key: String, repeat: Int): Boolean? {
+                // Editing keys repeat inside one call; other keys are pressed again once the screen settles.
+                if (EditKeys.resolve(key) != null) return pressByName(service, key, repeat)
+                if (repeat > BatchRunner.MAX_KEY_REPEAT) {
+                    return ClawAccessibilityService.fail("Press $key at most ${BatchRunner.MAX_KEY_REPEAT} times in one step; repeat goes up to ${BatchRunner.MAX_REPEAT} only for editing keys.")
+                }
+                for (n in 1..repeat) {
+                    if (n > 1) service.awaitSettled(600)
+                    when (pressByName(service, key)) {
+                        null -> return null
+                        false -> return false
+                        true -> {}
+                    }
+                }
+                return true
+            }
+            override fun type(text: String, viewId: String?, insert: Boolean): Boolean = when {
+                insert -> service.insertText(text)
+                viewId != null -> service.setText(viewId, text)
+                else -> service.typeIntoFocusedNode(text)
+            }
+            override fun clickMatching(text: String?, viewId: String?): BatchRunner.Outcome {
+                val out = service.clickMatching(viewId, text)
+                return BatchRunner.Outcome(out.success, out.data, out.error)
+            }
+            override fun clickNode(treeId: String, id: Int): BatchRunner.Outcome = clickTreeNode(service, treeId, id)
+            override fun setNode(treeId: String, id: Int, text: String): BatchRunner.Outcome = setTreeNode(service, treeId, id, text)
+            override fun launch(spec: BatchRunner.Launch): BatchRunner.Outcome = this@ClawHttpServer.launch(spec)
+            override fun lastFailure(): String? = ClawAccessibilityService.takeFailure()
+            override fun sleep(ms: Long) = Thread.sleep(ms)
+            override fun settle(maxMs: Long): BatchRunner.Settled =
+                service.awaitSettled(maxMs).let { (ms, quiet) -> BatchRunner.Settled(ms, quiet) }
+            override fun readUi(all: Boolean): BatchRunner.Read = try {
+                val data = readUiTree(service, if (all) UiTreeFilter.Mode.ALL else UiTreeFilter.Mode.INTERACTIVE)
+                BatchRunner.Read.Ok(data["treeId"] as String?, data)
+            } catch (e: Exception) {
+                BatchRunner.Read.Failed("Could not read the UI tree: ${e.message ?: e.javaClass.simpleName}")
+            }
+            override fun parse(): BatchRunner.Read = when (val r = runParse()) {
+                is ParseRun.Ok -> BatchRunner.Read.Ok(r.snapshot.parseId,
+                    linkedMapOf<String, Any?>("app" to service.foreground()).apply { putAll(parseJson(r.snapshot)) })
+                is ParseRun.Err -> BatchRunner.Read.Failed(r.message)
+            }
+            override fun screenshot(): BatchRunner.Outcome = batchScreenshot()
             override fun resolve(parseId: String, id: Int): BatchRunner.Resolved =
                 when (val found = parseStore.lookup(parseId, id, ClawAccessibilityService.actionSeq)) {
                     is ParseStore.Lookup.Found -> BatchRunner.Resolved.At(found.item.centerX, found.item.centerY)
@@ -795,6 +682,34 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
         val result = runner.run(plan)
         return json(ApiResponse(result.success, result.data, result.error))
+    }
+
+    /**
+     * "after":"screenshot" in /batch: a half-size JPEG as base64, with the screen size so
+     * a client can turn image pixels into device pixels (multiply by screenWidth / width).
+     */
+    private fun batchScreenshot(): BatchRunner.Outcome {
+        val screen = ScreenCaptureManager.getScreenMetrics(context)
+        val w = (screen.width / 2).coerceAtLeast(1)
+        val h = (screen.height / 2).coerceAtLeast(1)
+        // No explicit capture size: resizing would disturb frame-stream clients sharing the VirtualDisplay.
+        val bitmap = (if (ScreenCaptureManager.isGranted) ScreenCaptureManager.captureScreenshot(context) else null)
+            ?: ClawAccessibilityService.instance?.takeScreenshot()
+            ?: return BatchRunner.Outcome(false, error = ScreenCaptureManager.lastError
+                ?: "No screen capture available. Grant screen capture or use \"after\":\"ui\".")
+        val out = if (bitmap.width > w * 1.2) Bitmap.createScaledBitmap(bitmap, w, h, true).also { if (it !== bitmap) bitmap.recycle() } else bitmap
+        val stream = ByteArrayOutputStream()
+        out.compress(Bitmap.CompressFormat.JPEG, 70, stream)
+        val data = linkedMapOf<String, Any?>(
+            "format" to "jpeg",
+            "width" to out.width,
+            "height" to out.height,
+            "screenWidth" to screen.width,
+            "screenHeight" to screen.height,
+            "base64" to android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP)
+        )
+        out.recycle()
+        return BatchRunner.Outcome(true, data)
     }
 
     private fun releaseScreenshot(): Response {
@@ -1349,6 +1264,7 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 403 -> Response.Status.FORBIDDEN
                 404 -> Response.Status.NOT_FOUND
                 409 -> Response.Status.CONFLICT
+                410 -> Response.Status.GONE
                 500 -> Response.Status.INTERNAL_ERROR
                 501 -> Response.Status.NOT_IMPLEMENTED
                 503 -> Response.Status.SERVICE_UNAVAILABLE

@@ -1,10 +1,10 @@
 package ai.openclaw.companion.server
 
 /**
- * The swipe POST /scroll uses when no viewId is given.
+ * The swipe the scroll step of POST /batch uses when no viewId is given.
  *
  * The direction names where the content you want to see lies, the same meaning as
- * /scroll with a viewId (ACTION_SCROLL_FORWARD for down/right): "down" brings what is
+ * a scroll step with a viewId (ACTION_SCROLL_FORWARD for down/right): "down" brings what is
  * below into view, so the finger moves up the screen. Pure Kotlin, JVM testable.
  */
 object ScrollGesture {

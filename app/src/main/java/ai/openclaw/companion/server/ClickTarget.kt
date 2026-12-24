@@ -1,7 +1,7 @@
 package ai.openclaw.companion.server
 
 /**
- * POST /ui/click by text or viewId: which of the matching nodes to click, and how.
+ * The ui_click step of POST /batch by text or viewId: which of the matching nodes to click, and how.
  * Pure Kotlin so it can be tested off the phone.
  *
  * A match is often a label inside a clickable row, so the click goes to the nearest

@@ -2,7 +2,6 @@ package ai.openclaw.companion.uitree
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UiTreeStoreTest {
@@ -52,15 +51,5 @@ class UiTreeStoreTest {
         val treeId = store.store(nodes)
         nodes.add("b")
         assertEquals(UiTreeStore.Lookup.NoSuchNode(treeId, 1), store.lookup(treeId, 1))
-    }
-
-    @Test
-    fun setValueNeedsTreeIdIdAndText() {
-        assertTrue(validateSetValue(null, 1, "x")!!.startsWith("Missing treeId"))
-        assertTrue(validateSetValue(" ", 1, "x")!!.startsWith("Missing treeId"))
-        assertTrue(validateSetValue("u1", null, "x")!!.startsWith("Missing id"))
-        assertTrue(validateSetValue("u1", 1, null)!!.startsWith("Missing text"))
-        assertNull(validateSetValue("u1", 1, ""))
-        assertNull(validateSetValue("u1", 1, "hello"))
     }
 }

@@ -32,7 +32,7 @@ Returns runtime status, active ports (HTTP + parallel binary servers), and subsy
 
 ### App access limits (set on the phone)
 There is no token. Instead, the person sets limits on Claw Companion's **App access** screen, and every port obeys them at once:
-- **Apps**: no limits (default), block the ticked apps, or only allow the ticked apps. While an app is off limits, routes that see or control it answer `403` with a message naming the app: `/ui`, `/ui/find`, `/ui/click`, `/ui/set`, `/tap`, `/swipe`, `/longpress`, `/scroll`, `/type`, `/screenshot`, `/parse`, `/parse/tap`, `/press` (except `back`, `home`, `recents`), and each `/batch` step (that step gets `"status": 403`). `/intent` answers `403` when the app it would open is off limits. The frame port answers status `4` (BLOCKED) with no pixels, and the input port answers status `4` for touches and non-escape keys.
+- **Apps**: no limits (default), block the ticked apps, or only allow the ticked apps. While an app is off limits, routes that see it answer `403` with a message naming the app: `/ui`, `/ui/find`, `/screenshot` and `/parse`. In `/batch`, each step on that app stops the batch with `"status": 403` (`press` with `back`, `home` or `recents` still works), and the closing look is refused with `afterError`. `/intent` and the `launch` step answer `403` when the app they would open is off limits. The frame port answers status `4` (BLOCKED) with no pixels, and the input port answers status `4` for touches and non-escape keys.
 - While app limits are on, Claw Companion's own screens are always off limits, so the API can't change these settings.
 - **Phone data**: switches for read SMS, send SMS, contacts, call log, notifications, clipboard and settings changes (`POST`/`DELETE /settings/...`). All on by default; a route that is switched off answers `403`.
 - `back`, `home` and `recents` always work, so you can leave a blocked app. On a 403, go home or open an allowed app; don't retry.
@@ -74,7 +74,7 @@ Dumps the current screen accessibility hierarchy tree.
   - `depth` (int, default `50`): Maximum traversal depth.
   - `prune` (bool, default `false`): With `filter=all`, if `true`, strips empty structural container nodes without text/actions to drastically reduce payload size. Ignored with `filter=interactive`.
 - **Error** (no or bad `filter`): `400` `{"success": false, "error": "Missing or invalid \"filter\". Choose one: filter=all (...) or filter=interactive (...)."}`
-- **Response**: `data` is the root node, with `treeId` added to it (`u1`, `u2`, ...). `treeId` names this read; every node has an `id`, its number in this read. Use both with `POST /ui/set`. Only the latest read is kept, so ids from an older `treeId` are refused.
+- **Response**: `data` is the root node, with `treeId` added to it (`u1`, `u2`, ...). `treeId` names this read; every node has an `id`, its number in this read. Use both with the `ui_click` and `ui_set` steps of `POST /batch`. Only the latest read is kept, so ids from an older `treeId` are refused.
 - **App on screen**: `data.app` names the foreground app: `{"package": "com.whatsapp", "label": "WhatsApp", "windowTitle": "...", "keyboardOpen": true}`. `label` and `windowTitle` are `null` when Android does not give them.
 - **Node Structure**:
   ```json
@@ -95,23 +95,10 @@ Dumps the current screen accessibility hierarchy tree.
 - **What the user can see**:
   - `bounds` is clipped to the screen. A node with nothing on screen keeps its own bounds (corners in order), so you can tell which way to scroll to it.
   - `"visibleToUser": false` (written only when false): the node is hidden, or none of it is on screen. Don't tap it. `filter=interactive` leaves these nodes out, with everything under them, and never uses their text in a `label`.
-  - `"coveredBy": 31`: the middle of this interactive node sits under node 31, a clickable node drawn later (a floating search bar, a bottom sheet, a FAB). A tap at its center would hit node 31. Scroll it clear first, or click it by node. This is a best guess from tree order.
+  - `"coveredBy": 31`: the middle of this interactive node sits under node 31, a clickable node drawn later (a floating search bar, a bottom sheet, a FAB). A tap at its center would hit node 31. Scroll it clear first, or click it by node (`ui_click` with its id). This is a best guess from tree order.
 - **Bounds Format**: `"left,top,right,bottom"`.
   - Center X: `(left + right) / 2`
   - Center Y: `(top + bottom) / 2`
-
-### `POST /ui/set`
-Sets an editable node's text directly with the accessibility `ACTION_SET_TEXT` action: no tap, no keyboard. Replaces the whole text; `""` clears it. Does not press Send or Enter.
-- **Request Body**:
-  ```json
-  { "treeId": "u8", "id": 12, "text": "hello" }
-  ```
-- **Response**: `{"success": true, "data": {"treeId": "u8", "id": 12, "text": "hello", "password": false}}`. `text` is read back from the field after the change (`null` for password fields).
-- **Errors**:
-  - `400`: missing `treeId`, `id` or `text`; no node with that id in the tree; or the node is not editable (fields show `"editable": true`; custom views that accept set-text also work).
-  - `409`: `treeId` is not the latest read (or no read yet), or the node has left the screen. Call `GET /ui` again.
-  - `500`: the app refused the text. Tap the field and use `/type` instead.
-  - `503`: Accessibility Service off.
 
 ### `POST /ui/find`
 Search for visible nodes by identifier or text.
@@ -122,91 +109,94 @@ Search for visible nodes by identifier or text.
   { "text": "Submit" }
   ```
 
-### `POST /ui/click`
-Clicks a node by `viewId` or `text` (or taps screen coordinates).
-- **Request Body**:
-  ```json
-  { "viewId": "com.example.app:id/send_btn" }
-  // or
-  { "text": "Send" }
-  // or
-  { "x": 540, "y": 1200 }
-  ```
-- By `text` or `viewId` it clicks like a person would. It picks a match the user can see over a hidden one, an exact text match over a partial one, and then clicks that match's nearest clickable ancestor, so a label inside a row clicks the row. A visible match with nothing clickable above it is tapped at its center.
-- **Response**: `data` says what happened: `"method"` (`node` or `tap`), `"matches"` (how many nodes matched), `"matched"` (the node whose text matched) and `"clicked"` (the node that got the click), each with `text`, `className`, `viewId` and `bounds`. A tap gives `"tapped": [x, y]` in place of `"clicked"`.
-- **Failure**: `success: false` with an `error` that says why, for example `Nothing on screen matches "Send".`, `2 nodes match "Send", but none is on screen. Scroll to it first.` or `The app refused a click on that Button (it is disabled).`
-
 ---
 
-## 3. Gestures & Input
+## 3. Actions: `POST /batch`
 
-When a gesture, key or typing action does not happen, the answer is still HTTP 200 with `success: false`, and `error` says why: for example the coordinates are negative, Android refused the gesture, the gesture was cancelled by another touch, no text field has focus, or Android refused the key. `/batch` steps carry the same reasons.
+Every action on the screen goes through `POST /batch`, even a single tap. A batch is one action or a short sequence of up to 8, and every answer ends with a look at the screen it left, so you never need a second request to see what happened.
 
-### `POST /tap`
-Simulates a touch tap at screen coordinates.
-- **Request Body**:
-  ```json
-  { "x": 540, "y": 1200, "duration": 50, "async": false }
-  ```
-  - `duration` (int ms, optional, default `50`): Touch hold duration (clamped to `1..60000`).
-  - `async` (bool, optional, default `false`): If `true`, dispatches fire-and-forget without waiting for gesture completion.
+The old single action routes are gone: `/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set` and `/parse/tap` answer `410` with the `/batch` step to use instead. Reads (`/ui`, `/ui/find`, `/screenshot`, `/parse`, `/device`, `/health`) and the other routes (`/intent`, `/sms/send`, `/clipboard`, `/settings/...`, `/notifications/...`) are unchanged.
 
-### `POST /swipe`
-Simulates a finger drag from `(x1, y1)` to `(x2, y2)`.
 - **Request Body**:
   ```json
   {
-    "x1": 540,
-    "y1": 1800,
-    "x2": 540,
-    "y2": 600,
-    "duration": 300,
-    "async": false
+    "steps": [
+      { "ui_click": { "text": "Search" } },
+      { "type": "weather jakarta" },
+      { "press": "enter" }
+    ],
+    "after": "ui"
   }
   ```
+  A single action is a one-step batch: `{"steps":[{"tap":{"x":540,"y":1200}}]}`.
 
-### `POST /longpress`
-Long press at coordinates.
-- **Request Body**:
-  ```json
-  { "x": 540, "y": 1200, "duration": 500, "async": false }
-  ```
+### Steps
+One key each, at most 8 per batch:
 
-### `POST /scroll`
-Scrolls the active window or container. `direction` names where the content you want to see lies, with or without a `viewId`: `down` brings what is below into view (the finger moves up the screen), `right` brings what is to the right into view. Without a `viewId` it swipes over the middle third of the screen. The response says `"method": "node"` or `"swipe"`. An unknown direction answers 400.
-- **Request Body**:
-  ```json
-  {
-    "direction": "up|down|left|right",
-    "viewId": "optional:container_id"
+| Step | What it does |
+| :--- | :--- |
+| `{"tap":{"x":540,"y":1200}}` | Tap device pixels. |
+| `{"tap":{"parseId":"p41","id":7}}` | Tap the center of element 7 of your latest `GET /parse`. |
+| `{"tap":{"id":7}}` | Tap element 7 of this batch's latest `{"parse":true}` step. |
+| `{"longpress":{"x":540,"y":1200,"duration":800}}` | Press and hold. `duration` is optional (ms, default 600, at most 10000). |
+| `{"swipe":{"x1":540,"y1":1800,"x2":540,"y2":600,"duration":300}}` | Drag from `(x1, y1)` to `(x2, y2)`. `duration` optional (default 300). |
+| `{"scroll":"down"}` or `{"scroll":{"direction":"down","viewId":"..."}}` | Scroll the screen, or a container by `viewId`. The direction names where the content you want lies: `down` brings what is below into view (the finger moves up). Without a `viewId` it swipes over the middle third of the screen. |
+| `{"type":"hello"}` | Set the text of the focused field. Fails with a reason when no field has focus (there is no clipboard fallback). |
+| `{"type":{"text":"hello","viewId":"com.app:id/input"}}` | Set the text of the field with that `viewId`. |
+| `{"type":{"text":" more","mode":"insert"}}` | Type at the cursor of the focused field and keep its text (Android 13+). Leave out `viewId`. |
+| `{"press":"back"}` or `{"press":{"key":"backspace","repeat":3}}` | A key, see Keys below. `repeat` presses it several times: up to 200 for editing keys, 10 for other keys (each waits for the screen to settle). |
+| `{"ui_click":{"text":"Send"}}` or `{"ui_click":{"viewId":"..."}}` | Click like a person would: a match the user can see over a hidden one, an exact text match over a partial one, then that match's nearest clickable ancestor, so a label inside a row clicks the row. A visible match with nothing clickable above it is tapped at its center. |
+| `{"ui_click":{"treeId":"u7","id":4}}` | Click node 4 of your latest `GET /ui` read (its nearest clickable ancestor, or a tap at its center). |
+| `{"ui_click":{"id":4}}` | Click node 4 of this batch's latest `{"ui":true}` step. |
+| `{"ui_set":{"treeId":"u7","id":4,"text":"hello"}}` | Set an editable node's text with `ACTION_SET_TEXT`: no tap, no keyboard. Replaces the whole text; `""` clears it. Leave out `treeId` after a `{"ui":true}` step. |
+| `{"launch":"com.android.settings"}` | Open an app by package, or a deep link when the text has a `:` (`{"launch":"https://example.com"}`). |
+| `{"launch":{"package":"..","uri":"..","action":"..","className":"..","extras":{"k":"v"}}}` | Start an activity, the same fields as `POST /intent`. |
+| `{"wait":500}` | Pause, 0 to 5000 ms. |
+| `{"ui":true}` or `{"ui":"all"}` | Read the UI tree again, mid-batch. Its `treeId` and the tree are in that step's result, and later `ui_click` / `ui_set` steps can use its ids without a `treeId`. |
+| `{"parse":true}` | Parse the screen again (`-parse` APK). Later `tap` steps can use its ids without a `parseId`. |
+
+### Options next to `steps`
+- `after` (default `"ui"`): the look at the screen after the last step. Runs even when a step failed, so you see where the batch stopped.
+  - `"ui"`: the UI tree, the same as `GET /ui` (`data.ui`, with its `treeId`). Works on every APK.
+  - `"parse"`: a fresh parse, the same as `GET /parse` (`data.parse`). `-parse` APK only; on the standard APK the batch is refused with `501`.
+  - `"screenshot"`: a half-size JPEG as base64 (`data.screenshot`: `format`, `width`, `height`, `screenWidth`, `screenHeight`, `base64`). Device pixels are image pixels times `screenWidth / width`.
+  - `"none"`: no look. Use it only when your next call reads the screen anyway.
+- `filter` (`"interactive"` default, or `"all"`): which tree `after:"ui"` and `{"ui":true}` return, as in `GET /ui`.
+- `settle` (default `true`): after each action the phone waits for the screen to stop changing before the next step and before the closing look. It waits until Android has reported no window or content change for 100 ms. If the screen doesn't react at all it waits 300 ms. It never waits longer than 1000 ms, because video, spinners and animations never go quiet. `false` turns this off; a number sets the longest wait in ms (0 to 5000). A `wait` step counts as settling. Each action's result says how long it waited (`settledMs`), and `"stillChanging": true` when the screen was still changing at the limit.
+
+### IDs
+Element and node IDs describe one screen. Steps that may change the screen are `tap`, `longpress`, `swipe`, `scroll`, `press`, `ui_click` and `launch`; `type`, `ui_set` and `wait` keep IDs valid.
+- Your own `parseId` or `treeId` is allowed only before the batch's first step that may change the screen.
+- After such a step, an id needs a `{"parse":true}` or `{"ui":true}` step before it, and then leaves out `parseId` / `treeId`.
+- The whole request is checked before anything runs, so a batch that breaks these rules runs nothing.
+
+### Keys
+`back`, `home`, `recents`, `notifications`, `quick_settings`, `power`, `enter`. `enter` presses the keyboard's action key (Enter, Send, Search) in the focused field (Android 11+).
+
+Editing keys (Android 13+, into the focused text field): `backspace`, `delete` (forward), `left`, `right`, `up`, `down`, `tab`, `move_home`, `move_end`, `escape`, `space`, `select_all`, `cut`, `copy`, `paste`. Aliases such as `ctrl+a`, `del` and `arrow_left` work too. They are real key events, so apps that react to keys see them as typing.
+
+### Response
+HTTP 200 once the batch ran, even if a step failed.
+```json
+{
+  "success": true,
+  "data": {
+    "completed": 3,
+    "total": 3,
+    "steps": [
+      { "step": 0, "op": "ui_click", "text": "Search", "method": "node", "matches": 1, "ok": true, "settledMs": 180 },
+      { "step": 1, "op": "type", "text": "weather jakarta", "ok": true, "settledMs": 120 },
+      { "step": 2, "op": "press", "key": "enter", "ok": true, "settledMs": 640 }
+    ],
+    "after": "ui",
+    "ui": { "treeId": "u12", "app": { "package": "com.google.android.googlequicksearchbox" }, "className": "...", "children": [] }
   }
-  ```
-
-### `POST /press`
-Presses hardware or standard navigation actions.
-- **Request Body**:
-  ```json
-  { "key": "back" }
-  ```
-- **Allowed Keys**:
-  `"back"`, `"home"`, `"recents"`, `"notifications"`, `"quick_settings"`, `"power"`, `"enter"`
-  - `enter` presses the keyboard's action key (Enter, Send, Search) in the focused text field. Android 11+; returns `success: false` with a reason when no field has focus or the field has no action key.
-- **Editing keys** (Android 13+, into the focused text field): `"backspace"`, `"delete"` (forward), `"left"`, `"right"`, `"up"`, `"down"`, `"tab"`, `"move_home"`, `"move_end"`, `"escape"`, `"space"`, `"select_all"`, `"cut"`, `"copy"`, `"paste"`. Aliases such as `"ctrl+a"`, `"del"` and `"arrow_left"` work too. Add `"repeat": 5` to press one several times (at most 200). They are real key events, so apps that react to keys (chat boxes, search fields, autocomplete) see them as typing. On older Android, or with no focused field, the answer is `success: false` with a reason.
-  ```json
-  { "key": "backspace", "repeat": 3 }
-  ```
-
-### `POST /type`
-Enters text into an active input field or specific viewId.
-- **Request Body**:
-  ```json
-  {
-    "text": "Hello world",
-    "viewId": "com.example:id/input" // optional
-  }
-  ```
-- `"mode": "insert"` (Android 13+) types at the cursor of the focused field and keeps the text that is there; leave out `viewId`. The default, `"replace"`, sets the whole text.
-- **Response**: `data.method` is `node` (by `viewId`), `focused` (into the focused field) or `clipboard`. With no focused field the text is copied to the clipboard instead, and `data.note` says so; nothing was typed on screen.
+}
+```
+- The batch stops at the first failed step: `success` is `false`, `error` names the step, `data.failedStep` is its index and that step has `"ok": false` with an `error` saying why (no field has focus, nothing matched, the app refused, the gesture was cancelled...). A stale `parseId` or `treeId`, or a node that left the screen, gives that step `"status": 409`: read the screen again.
+- `ui_click` results carry `method` (`node` or `tap`), `matched` and `clicked` (or `tapped`); `ui_set` results carry the `text` read back (`null` for password fields).
+- When the closing look fails, `data.ui` / `data.parse` / `data.screenshot` is `null` and `data.afterError` says why.
+- **Errors** (nothing ran): `400` for a malformed batch, more than 8 steps, an unknown step or an id that breaks the rules above (the message says which step and why); `501` for a `parse` step or `after:"parse"` on the standard APK; `503` when the Accessibility Service is off.
 
 ---
 
@@ -232,7 +222,7 @@ Captures screen pixels from the warm `MediaProjection` pipeline (GPU-side downsc
   - `scale` (float `0.1`–`1.0`, optional): Uniform downscale factor when `width` and `height` are omitted
   - `region` (`left,top,right,bottom` in screen pixels, optional): crop to that part of the screen, at full detail. It is clipped to the screen. With a region, `width`, `height` and `scale` size the crop. Not with `format=raw`. A bad region answers `400` saying why.
 - **Response**: Binary image bytes with appropriate `Content-Type`. When `format=raw`, includes headers `X-Frame-Width`, `X-Frame-Height`, `X-Frame-Stride`, `X-Frame-Seq`, `X-Native-Width`, `X-Native-Height`.
-- **Mapping headers** (`jpeg`, `png`, `webp`): `X-Screen-Width`, `X-Screen-Height`, `X-Region` (the area shown, the whole screen without `region`), `X-Image-Width`, `X-Image-Height`, `X-Scale-X`, `X-Scale-Y`. A point `(ix, iy)` in the image is the screen point `x = regionLeft + ix * X-Scale-X`, `y = regionTop + iy * X-Scale-Y`, which is what `/tap` takes.
+- **Mapping headers** (`jpeg`, `png`, `webp`): `X-Screen-Width`, `X-Screen-Height`, `X-Region` (the area shown, the whole screen without `region`), `X-Image-Width`, `X-Image-Height`, `X-Scale-X`, `X-Scale-Y`. A point `(ix, iy)` in the image is the screen point `x = regionLeft + ix * X-Scale-X`, `y = regionTop + iy * X-Scale-Y`, which is what a `tap` step takes.
 
 ### `GET /screenshot/grant`
 Launches the companion app on-screen to trigger the Android MediaProjection consent prompt if screen capture permission is inactive.
@@ -259,8 +249,8 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
     }
   }
   ```
-  - `parseId` names this parse. The phone keeps only the latest parse, so `POST /parse/tap` can tap an element by `id`.
-  - `bounds` / `center` are device pixels, ready for `/tap`.
+  - `parseId` names this parse. The phone keeps only the latest parse, so a `/batch` step `{"tap":{"parseId":"p41","id":7}}` can tap an element by `id`. Each id is good until something acts on the screen: parse again after every action, or end the batch with `"after":"parse"`.
+  - `bounds` / `center` are device pixels, ready for a `tap` step.
   - `type` is `text` (OCR line) or `icon` (detected control). `text` is the OCR content inside it, or empty.
 - **Query Parameters**:
   - `format` (`json` | `lines`, default `json`): `lines` returns compact `text/plain`, one element per line. The first line is the parseId, screen size and parse time (the foreground app's package is in the `X-App-Package` header):
@@ -272,65 +262,6 @@ Detects elements from screen pixels, on the device: the OmniParser V2 icon detec
     ```
     Each line is `id type "text" @centerX,centerY`. Quotes, backslashes and line breaks inside `text` are escaped with `\`.
 - **Errors**: `501` on the standard APK (only the `-parse` APK has this endpoint; `/health` reports `"parse": true|false`), `503` when no capture method is available, `400` for an unknown `format`.
-
-### `POST /parse/tap`
-Taps the center of one element from the latest parse, by its `id`, so the client never copies coordinates.
-- **Request Body**: `{"parseId": "p41", "id": 7}`
-- **Response**:
-  ```json
-  { "success": true, "data": { "parseId": "p41", "id": 7, "type": "icon", "text": "", "x": 1148, "y": 238 } }
-  ```
-- **Errors**:
-  - `409` when `parseId` is not the latest parse ("Screen changed, parse again"), or nothing has been parsed yet. Call `GET /parse` again and use the new ids.
-  - `409` also when anything has tapped, swiped, pressed a key, typed, clicked a node or opened an app since that parse was taken, including a `/parse/tap` on it. A parse describes one screen, so each id is good for one action: parse again after every action.
-  - `400` when the body is missing `parseId` or `id`, or `id` is not in that parse.
-  - `501` on the standard APK, `503` when the Accessibility Service is off.
-- The phone does not watch the screen between calls. After a tap that changes the screen, parse again before the next `/parse/tap`; the old ids may point at the wrong place even though the `parseId` is still the latest.
-
-### `POST /batch`
-Runs a short, fixed sequence of steps in one call. For sequences that need no look at the screen in between (type then Enter, back twice). When the next step depends on what the screen shows, use `/parse` and `/parse/tap` one step at a time instead.
-- **Request Body**:
-  ```json
-  {
-    "steps": [
-      { "tap": { "parseId": "p41", "id": 7 } },
-      { "type": "hi" },
-      { "press": "enter" },
-      { "wait": 500 },
-      { "parse": true }
-    ],
-    "parse": true
-  }
-  ```
-- **Steps** (one key each, at most 8):
-  - `{"tap":{"x":540,"y":1200}}`: tap device pixels.
-  - `{"tap":{"parseId":"p41","id":7}}`: tap an element of your latest parse. Allowed only before the batch's first tap or key press.
-  - `{"tap":{"id":7}}`: tap an element of the batch's latest `{"parse":true}` step. Allowed only when no tap or key press came after that parse step.
-  - `{"type":"hi"}`: type into the focused text field. Fails when no field has focus.
-  - `{"press":"back"}`: any `/press` key.
-  - `{"wait":500}`: pause, 0 to 5000 ms.
-  - `{"parse":true}`: parse the screen again (`-parse` APK). It becomes the latest parse, so earlier parseIds go stale.
-- `parse` (optional, default `true`): end with a fresh parse. Ignored on the standard APK.
-- Steps run in order, and each gesture finishes before the next starts. The phone waits 300 ms before a parse that follows a tap, key press or typing, unless a `wait` step came in between.
-- **Response**: HTTP 200 once the batch ran, even if a step failed.
-  ```json
-  {
-    "success": true,
-    "data": {
-      "completed": 3,
-      "total": 3,
-      "steps": [
-        { "step": 0, "op": "tap", "id": 7, "parseId": "p41", "x": 1148, "y": 238, "ok": true },
-        { "step": 1, "op": "type", "text": "hi", "ok": true },
-        { "step": 2, "op": "press", "key": "enter", "ok": true }
-      ],
-      "parse": { "parseId": "p42", "width": 1080, "height": 2400, "elapsedMs": 2100, "elements": [] }
-    }
-  }
-  ```
-  - The batch stops at the first failed step: `success` is `false`, `error` names the step, `data.failedStep` is its index and that step has `"ok": false` with an `error`. A stale or expired `parseId` gives that step `"status": 409`; parse again.
-  - `data.parse` is the closing parse (same shape as `GET /parse`), or `null` with `data.parseError` if it failed.
-- **Errors** (nothing ran): `400` for a malformed batch, more than 8 steps, or an element id after a tap or key press without a parse step between; `501` for a `parse` step on the standard APK; `503` when the Accessibility Service is off.
 
 ---
 
@@ -398,6 +329,8 @@ followed by `payloadLen` raw `RGBA_8888` bytes (`0` when `status != 0`).
 | `0x07` | `STOP_PUSH` | *(none)* — exits push loop |
 
 ### Input Control Server (`127.0.0.1:18792`)
+Raw touches for streaming clients such as `fast_client.py`: no settling and no look at the screen. Agents should act through `POST /batch` instead.
+
 Commands take `flags:u8` (`0x01` = `FLAG_ASYNC`, `0x02` = `FLAG_NO_ACK`). Unless `FLAG_NO_ACK` is set, responds with 2 bytes `[opcode:u8, status:u8]` (`0` = OK, `1` = FAILED, `2` = NO_ACCESSIBILITY, `3` = BAD_CMD, `4` = BLOCKED: the app on screen is off limits in App access; back, home and recents keys still work).
 
 | Opcode | Name | Request Payload |
