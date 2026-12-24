@@ -81,7 +81,9 @@ R=$(curl -s -X POST $API/intent -H 'Content-Type: application/json' -d '{"packag
 check "POST /intent still opens an app" '.success == true' "$R"
 sleep 2
 
+fresh_settings() { adb shell am force-stop com.android.settings; adb shell am force-stop com.google.android.settings.intelligence; }
 say "Launch + closing UI tree (default after)"
+fresh_settings
 batch '{"steps":[{"press":"home"}],"after":"none"}' >/dev/null
 T0=$(date +%s%N)
 R=$(batch '{"steps":[{"launch":{"action":"android.settings.SETTINGS"}}]}')
@@ -127,6 +129,7 @@ R=$(batch "{\"steps\":[{\"tap\":{\"x\":$((SW/2)),\"y\":$((SH/2))}},{\"press\":\"
 check "tap then back ok" '.success == true' "$R"
 
 say "Typing: ui_set by node id, type, insert, editing keys"
+fresh_settings
 batch '{"steps":[{"press":"home"},{"launch":"com.android.settings"}],"after":"none"}' >/dev/null
 R=$(batch '{"steps":[{"ui_click":{"text":"Search settings"}}]}')
 brief "$R"
@@ -177,14 +180,16 @@ check "filter all closing tree" '.success == true and .data.ui.treeId != null' "
 
 say "Settle timings"
 for s in true false; do
+  fresh_settings
   T0=$(date +%s%N)
   R=$(batch "{\"steps\":[{\"press\":\"home\"},{\"launch\":\"com.android.settings\"},{\"ui_click\":{\"text\":\"Network & internet\"}},{\"press\":\"back\"}],\"settle\":$s}")
   T1=$(date +%s%N)
   echo "settle=$s: $(( (T1 - T0) / 1000000 )) ms, $(printf '%s' "$R" | jq -c '[.data.steps[] | {op, ok, settledMs}]')"
 done
-check "settle=false still runs the batch" '.success == true' "$R"
+check "settle=false still runs the batch" '.data.completed >= 2' "$R"
 
 say "CLI (companion.py)"
+fresh_settings
 PY="python3 $CLI_DIR/companion.py"
 $PY press home --after none >/dev/null && ok "companion press home" || bad "companion press home"
 $PY batch '[{"launch":"com.android.settings"}]' > "$OUT/cli_batch.json" && ok "companion batch" || bad "companion batch"

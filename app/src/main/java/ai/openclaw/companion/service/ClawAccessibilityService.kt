@@ -53,8 +53,11 @@ class ClawAccessibilityService : AccessibilityService() {
 
         fun clearFailure() = failure.remove()
 
-        /** /batch settle: the screen counts as settled after this long with no window or content event. */
-        const val SETTLE_QUIET_MS = 100L
+        /**
+         * /batch settle: the screen counts as settled after this long with no window or content
+         * event. Gaps of up to about 90 ms show up inside one screen transition on an emulator.
+         */
+        const val SETTLE_QUIET_MS = 150L
         /** /batch settle: how long to wait for a first event before taking the screen as unchanged. */
         const val SETTLE_NO_REACTION_MS = 300L
         private const val SETTLE_TAG = "ClawSettle"
