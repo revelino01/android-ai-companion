@@ -9,6 +9,8 @@ Automate and control Android devices through the local AI Companion HTTP API run
 
 **The one rule: every action goes through `POST /batch`** (`companion batch`). There are no single action routes any more; `/tap`, `/press`, `/type` and the rest answer `410`. A batch is one action or a short sequence, and its answer ends with the screen it left, so you don't need a second call to see what happened.
 
+The one exception is the fast input port (`127.0.0.1:18792`, `scripts/fast_client.py`): it still takes single raw taps, swipes and keys for streaming clients that watch the frame stream. It doesn't settle or send back the screen, so agents should use `/batch`.
+
 ## 1. Quick Start & CLI Entrypoints
 
 - **Local Endpoint**: `http://127.0.0.1:18790`

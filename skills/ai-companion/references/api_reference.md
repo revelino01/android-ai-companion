@@ -115,7 +115,7 @@ Search for visible nodes by identifier or text.
 
 Every action on the screen goes through `POST /batch`, even a single tap. A batch is one action or a short sequence of up to 8, and every answer ends with a look at the screen it left, so you never need a second request to see what happened.
 
-The old single action routes are gone: `/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set` and `/parse/tap` answer `410` with the `/batch` step to use instead. Reads (`/ui`, `/ui/find`, `/screenshot`, `/parse`, `/device`, `/health`) and the other routes (`/intent`, `/sms/send`, `/clipboard`, `/settings/...`, `/notifications/...`) are unchanged.
+The old single action routes are gone (the binary input port in section 6 still takes single raw touches for streaming clients): `/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set` and `/parse/tap` answer `410` with the `/batch` step to use instead. Reads (`/ui`, `/ui/find`, `/screenshot`, `/parse`, `/device`, `/health`) and the other routes (`/intent`, `/sms/send`, `/clipboard`, `/settings/...`, `/notifications/...`) are unchanged.
 
 - **Request Body**:
   ```json
@@ -329,7 +329,7 @@ followed by `payloadLen` raw `RGBA_8888` bytes (`0` when `status != 0`).
 | `0x07` | `STOP_PUSH` | *(none)* — exits push loop |
 
 ### Input Control Server (`127.0.0.1:18792`)
-Raw touches for streaming clients such as `fast_client.py`: no settling and no look at the screen. Agents should act through `POST /batch` instead.
+The one place single actions remain, on purpose: raw touches and keys for streaming clients such as `fast_client.py`, which watch the frame stream. No settling and no look at the screen. Agents should act through `POST /batch` instead.
 
 Commands take `flags:u8` (`0x01` = `FLAG_ASYNC`, `0x02` = `FLAG_NO_ACK`). Unless `FLAG_NO_ACK` is set, responds with 2 bytes `[opcode:u8, status:u8]` (`0` = OK, `1` = FAILED, `2` = NO_ACCESSIBILITY, `3` = BAD_CMD, `4` = BLOCKED: the app on screen is off limits in App access; back, home and recents keys still work).
 
