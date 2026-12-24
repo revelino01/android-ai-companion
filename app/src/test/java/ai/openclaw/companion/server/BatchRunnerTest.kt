@@ -165,7 +165,7 @@ class BatchRunnerTest {
         val dev = FakeDevice()
         run(dev, steps(mapOf("tap" to mapOf("x" to 1, "y" to 2)), mapOf("type" to "hi"),
             mapOf("press" to "enter"), mapOf("wait" to 500), after = "none"))
-        assertEquals(listOf("tap 1,2", "settle", "type hi", "settle", "press enter", "sleep 500"), dev.log)
+        assertEquals(listOf("tap 1,2", "settle", "type hi", "settle", "press enter x1", "sleep 500"), dev.log)
     }
 
     @Test
