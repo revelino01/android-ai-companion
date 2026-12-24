@@ -351,11 +351,11 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             }
 
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val target = intent.component?.packageName ?: intent.`package`
+                ?: context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                    ?.activityInfo?.packageName
+                    ?.takeIf { it != "android" }   // the app chooser: the app picked there is checked once it opens
             if (AccessSettings.current(context).appLimitsOn) {
-                val target = intent.component?.packageName ?: intent.`package`
-                    ?: context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                        ?.activityInfo?.packageName
-                        ?.takeIf { it != "android" }   // the app chooser: the app picked there is checked once it opens
                 AccessGate.launchBlocked(context, target)?.let { return bad(it, 403) }
             }
             ClawAccessibilityService.noteAction()
@@ -363,7 +363,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             return BatchRunner.Outcome(true, linkedMapOf(
                 "action" to (intent.action ?: ""),
                 "uri" to (req.uri ?: ""),
-                "package" to (req.pkg ?: "")
+                "package" to (req.pkg ?: ""),
+                "opened" to target
             ))
         } catch (e: Exception) {
             return bad("Failed to launch: ${e.message}")
@@ -593,6 +594,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             null
         }
 
+        // The app the last launch step opened, so the settle after it can wait for its window.
+        var launched: String? = null
         val runner = BatchRunner(object : BatchRunner.Device {
             override val parseAvailable: Boolean get() = ScreenParser.AVAILABLE
             override fun blockedFor(step: BatchRunner.Step?): String? = when {
@@ -643,11 +646,18 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             }
             override fun clickNode(treeId: String, id: Int): BatchRunner.Outcome = clickTreeNode(service, treeId, id)
             override fun setNode(treeId: String, id: Int, text: String): BatchRunner.Outcome = setTreeNode(service, treeId, id, text)
-            override fun launch(spec: BatchRunner.Launch): BatchRunner.Outcome = this@ClawHttpServer.launch(spec)
+            override fun launch(spec: BatchRunner.Launch): BatchRunner.Outcome =
+                this@ClawHttpServer.launch(spec).also { launched = it.data["opened"] as String? }
             override fun lastFailure(): String? = ClawAccessibilityService.takeFailure()
             override fun sleep(ms: Long) = Thread.sleep(ms)
-            override fun settle(maxMs: Long, afterLaunch: Boolean): BatchRunner.Settled =
-                service.awaitSettled(maxMs, afterLaunch).let { (ms, quiet) -> BatchRunner.Settled(ms, quiet) }
+            override fun settle(maxMs: Long, afterLaunch: Boolean): BatchRunner.Settled {
+                val (ms, quiet) = if (afterLaunch) {
+                    service.awaitSettled(maxOf(maxMs, ClawAccessibilityService.SETTLE_LAUNCH_MS), true, launched)
+                } else {
+                    service.awaitSettled(maxMs)
+                }
+                return BatchRunner.Settled(ms, quiet)
+            }
             override fun readUi(all: Boolean): BatchRunner.Read = try {
                 val data = readUiTree(service, if (all) UiTreeFilter.Mode.ALL else UiTreeFilter.Mode.INTERACTIVE)
                 BatchRunner.Read.Ok(data["treeId"] as String?, data)

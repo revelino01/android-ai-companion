@@ -60,6 +60,8 @@ class ClawAccessibilityService : AccessibilityService() {
         const val SETTLE_QUIET_MS = 150L
         /** /batch settle: how long to wait for a first event before taking the screen as unchanged. */
         const val SETTLE_NO_REACTION_MS = 300L
+        /** /batch settle after a launch: an app's first start can take seconds. */
+        const val SETTLE_LAUNCH_MS = 3000L
         private const val SETTLE_TAG = "ClawSettle"
 
         internal fun fail(reason: String): Boolean {
@@ -153,14 +155,15 @@ class ClawAccessibilityService : AccessibilityService() {
     /**
      * Waits after an action until the screen stops changing: no window or content event for
      * [quietMs]. If the screen doesn't react at all, waits [noReactionMs] for a first event.
-     * With [expectWindow] (an app was just opened) the first event that counts is a window
-     * state change, and it is waited for up to [maxMs]. Never longer than [maxMs], because
-     * video, spinners and animations never go quiet. Returns how long it waited and whether
-     * the screen went quiet.
+     * After an app was opened ([expectWindow]) it first waits for that app's window to be
+     * active ([expectPackage], or any new window when the package is unknown), then for
+     * [quietMs] of quiet. Never longer than [maxMs], because video, spinners and animations
+     * never go quiet. Returns how long it waited and whether the screen went quiet.
      */
     fun awaitSettled(
         maxMs: Long,
         expectWindow: Boolean = false,
+        expectPackage: String? = null,
         quietMs: Long = SETTLE_QUIET_MS,
         noReactionMs: Long = SETTLE_NO_REACTION_MS
     ): Pair<Long, Boolean> {
@@ -173,18 +176,18 @@ class ClawAccessibilityService : AccessibilityService() {
                 val now = android.os.SystemClock.uptimeMillis()
                 val elapsed = now - start
                 val last = lastEventAtMs
-                val reacted = if (expectWindow) lastWindowAtMs >= since else last >= since
-                val wait = when {
-                    reacted -> quietMs - (now - last)
-                    expectWindow -> maxMs - elapsed
-                    else -> noReactionMs - elapsed
+                val wait = if (expectWindow) {
+                    val there = if (expectPackage != null) activePackage() == expectPackage else lastWindowAtMs >= since
+                    if (there) quietMs - (now - maxOf(last, start)) else maxMs - elapsed
+                } else {
+                    if (last >= since) quietMs - (now - last) else noReactionMs - elapsed
                 }
                 if (wait <= 0) {
-                    android.util.Log.d(SETTLE_TAG, "settled after ${elapsed}ms (reacted=$reacted, window=$expectWindow)")
+                    android.util.Log.d(SETTLE_TAG, "settled after ${elapsed}ms (window=$expectWindow ${expectPackage ?: ""})")
                     return elapsed to true
                 }
                 if (elapsed >= maxMs) {
-                    android.util.Log.d(SETTLE_TAG, "still changing after ${elapsed}ms (reacted=$reacted, window=$expectWindow)")
+                    android.util.Log.d(SETTLE_TAG, "still changing after ${elapsed}ms (window=$expectWindow ${expectPackage ?: ""})")
                     return elapsed to false
                 }
                 Thread.sleep(minOf(wait, maxMs - elapsed, 20L).coerceAtLeast(1L))

@@ -516,7 +516,8 @@ class BatchRunner(private val device: Device) {
             }
             out["ok"] = ok
             results.add(out)
-            if (step.acts) { unsettled = out; unsettledLaunch = step is Step.Open }
+            // Settle after an action that ran; a failed one changed nothing worth waiting for.
+            if (step.acts && ok) { unsettled = out; unsettledLaunch = step is Step.Open }
             if (!ok) {
                 failure = "Step $i (${step.op}) failed: ${out["error"]}"
                 break
@@ -530,9 +531,11 @@ class BatchRunner(private val device: Device) {
         )
         if (failure != null) data["failedStep"] = results.size - 1
 
+        // Settle after the last action too, also with "after":"none", so the next request
+        // never reads a screen that is still changing.
+        settleIfNeeded()
         if (plan.after != "none") {
             // The look at the end shows the screen the batch left, also after a failed step.
-            settleIfNeeded()
             data["after"] = plan.after
             val blocked = device.blockedFor(null)
             if (blocked != null) {

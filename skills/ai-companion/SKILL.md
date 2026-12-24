@@ -231,7 +231,7 @@ Use a `press` step (`{"press":"<key>"}`, or `companion press <key>`) for hardwar
 
 ## 7. Robustness Guidelines
 - **Read the closing tree**: every batch answer ends with the screen it left. Decide the next batch from it instead of guessing.
-- **Settling is automatic**: the phone waits for the screen to stop changing after each action (up to 1 s). Add a `wait` step only for slow loads, such as a page fetching from the network, and check `"stillChanging"` in the step results.
+- **Settling is automatic**: the phone waits for the screen to stop changing after each action (up to 1 s, or up to 3 s for the app a `launch` step opened). Add a `wait` step only for slow loads, such as a page fetching from the network, and check `"stillChanging"` in the step results.
 - **Always Prune Empty Nodes**: `companion ui all` prunes empty layout containers by default (`prune=true`). Pass `--no-prune` only if structural hierarchy debugging is required. (`interactive` has no empty containers to prune.)
 - **Coordinate Scaling**: Always use the screen dimensions reported by `companion device` and the node centers from the UI tree.
 

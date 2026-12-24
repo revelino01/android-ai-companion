@@ -139,7 +139,7 @@ class BatchRunnerTest {
 
         val none = FakeDevice()
         val n = run(none, steps(mapOf("press" to "back"), after = "none"))
-        assertEquals(listOf("press back x1"), none.log)
+        assertEquals(listOf("press back x1", "settle"), none.log)
         assertFalse(n.data.containsKey("after"))
 
         val all = FakeDevice()
@@ -290,7 +290,7 @@ class BatchRunnerTest {
         assertFalse(r.success)
         assertEquals(0, r.data["failedStep"])
         assertEquals(0, r.data["completed"])
-        assertEquals(listOf("type hi", "settle", "ui"), dev.log)
+        assertEquals(listOf("type hi", "ui"), dev.log)
     }
 
     @Test
@@ -306,7 +306,7 @@ class BatchRunnerTest {
         val dev = FakeDevice()
         val r = run(dev, steps(mapOf("tap" to mapOf("parseId" to "p41", "id" to 7.0)), after = "none"))
         assertTrue(r.success)
-        assertEquals(listOf("tap 107,207"), dev.log)
+        assertEquals(listOf("tap 107,207", "settle"), dev.log)
     }
 
     @Test
@@ -331,7 +331,7 @@ class BatchRunnerTest {
         val dev = FakeDevice()
         val r = run(dev, steps(mapOf("press" to "back"), mapOf("parse" to true), mapOf("tap" to mapOf("id" to 1)), after = "none"))
         assertTrue(r.success)
-        assertEquals(listOf("press back x1", "settle", "parse", "tap 30,40"), dev.log)
+        assertEquals(listOf("press back x1", "settle", "parse", "tap 30,40", "settle"), dev.log)
     }
 
     @Test
