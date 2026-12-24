@@ -57,6 +57,7 @@ class ClawAccessibilityService : AccessibilityService() {
         const val SETTLE_QUIET_MS = 100L
         /** /batch settle: how long to wait for a first event before taking the screen as unchanged. */
         const val SETTLE_NO_REACTION_MS = 300L
+        private const val SETTLE_TAG = "ClawSettle"
 
         internal fun fail(reason: String): Boolean {
             failure.set(reason)
@@ -127,36 +128,66 @@ class ClawAccessibilityService : AccessibilityService() {
     /** Uptime of the last window or content change Android reported; 0 before the first one. */
     @Volatile
     private var lastEventAtMs = 0L
+    /** Uptime of the last window state change (a new activity, dialog or panel). */
+    @Volatile
+    private var lastWindowAtMs = 0L
+    /** While a settle runs: when it started, so events can be logged relative to it (0 = none). */
+    @Volatile
+    private var settleStartMs = 0L
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // The tree is read on demand; events only tell /batch when the screen has stopped changing.
         if (event == null) return
-        lastEventAtMs = android.os.SystemClock.uptimeMillis()
+        val now = android.os.SystemClock.uptimeMillis()
+        lastEventAtMs = now
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) lastWindowAtMs = now
+        val start = settleStartMs
+        if (start != 0L) {
+            android.util.Log.d(SETTLE_TAG, "+${now - start}ms ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName}")
+        }
     }
 
     /**
      * Waits after an action until the screen stops changing: no window or content event for
-     * [quietMs]. If the screen doesn't react at all, waits [noReactionMs] (the old fixed pause)
-     * for a first event. Never longer than [maxMs], because video, spinners and animations
-     * never go quiet. Returns how long it waited and whether the screen went quiet.
+     * [quietMs]. If the screen doesn't react at all, waits [noReactionMs] for a first event.
+     * With [expectWindow] (an app was just opened) the first event that counts is a window
+     * state change, and it is waited for up to [maxMs]. Never longer than [maxMs], because
+     * video, spinners and animations never go quiet. Returns how long it waited and whether
+     * the screen went quiet.
      */
     fun awaitSettled(
         maxMs: Long,
+        expectWindow: Boolean = false,
         quietMs: Long = SETTLE_QUIET_MS,
         noReactionMs: Long = SETTLE_NO_REACTION_MS
     ): Pair<Long, Boolean> {
         val start = android.os.SystemClock.uptimeMillis()
+        settleStartMs = start
         // An event older than this belongs to the action itself (pressed state), not to its result.
         val since = start - 1
-        while (true) {
-            val now = android.os.SystemClock.uptimeMillis()
-            val elapsed = now - start
-            val last = lastEventAtMs
-            val reacted = last >= since
-            val wait = if (reacted) quietMs - (now - last) else noReactionMs - elapsed
-            if (wait <= 0) return elapsed to true
-            if (elapsed >= maxMs) return elapsed to false
-            Thread.sleep(minOf(wait, maxMs - elapsed, 20L).coerceAtLeast(1L))
+        try {
+            while (true) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val elapsed = now - start
+                val last = lastEventAtMs
+                val reacted = if (expectWindow) lastWindowAtMs >= since else last >= since
+                val wait = when {
+                    reacted -> quietMs - (now - last)
+                    expectWindow -> maxMs - elapsed
+                    else -> noReactionMs - elapsed
+                }
+                if (wait <= 0) {
+                    android.util.Log.d(SETTLE_TAG, "settled after ${elapsed}ms (reacted=$reacted, window=$expectWindow)")
+                    return elapsed to true
+                }
+                if (elapsed >= maxMs) {
+                    android.util.Log.d(SETTLE_TAG, "still changing after ${elapsed}ms (reacted=$reacted, window=$expectWindow)")
+                    return elapsed to false
+                }
+                Thread.sleep(minOf(wait, maxMs - elapsed, 20L).coerceAtLeast(1L))
+            }
+        } finally {
+            settleStartMs = 0L
         }
     }
 

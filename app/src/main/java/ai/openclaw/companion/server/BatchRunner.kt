@@ -66,8 +66,11 @@ class BatchRunner(private val device: Device) {
         fun setNode(treeId: String, id: Int, text: String): Outcome
         fun launch(spec: Launch): Outcome
         fun sleep(ms: Long)
-        /** Waits until the screen stops changing, at most [maxMs]. */
-        fun settle(maxMs: Long): Settled
+        /**
+         * Waits until the screen stops changing, at most [maxMs]. [afterLaunch]: an app was just
+         * opened, so a new window is on its way even if nothing has changed yet.
+         */
+        fun settle(maxMs: Long, afterLaunch: Boolean): Settled
         fun readUi(all: Boolean): Read
         fun parse(): Read
         fun screenshot(): Outcome
@@ -389,12 +392,13 @@ class BatchRunner(private val device: Device) {
         var batchTreeId = ""              // treeId of the latest ui step
         var failure: String? = null
         var unsettled: MutableMap<String, Any?>? = null   // result of an action the screen hasn't settled after
+        var unsettledLaunch = false
 
         fun settleIfNeeded() {
             val out = unsettled ?: return
             unsettled = null
             if (plan.settleMaxMs <= 0) return
-            val s = device.settle(plan.settleMaxMs)
+            val s = device.settle(plan.settleMaxMs, unsettledLaunch)
             out["settledMs"] = s.ms
             if (!s.quiet) out["stillChanging"] = true
         }
@@ -512,7 +516,7 @@ class BatchRunner(private val device: Device) {
             }
             out["ok"] = ok
             results.add(out)
-            if (step.acts) unsettled = out
+            if (step.acts) { unsettled = out; unsettledLaunch = step is Step.Open }
             if (!ok) {
                 failure = "Step $i (${step.op}) failed: ${out["error"]}"
                 break

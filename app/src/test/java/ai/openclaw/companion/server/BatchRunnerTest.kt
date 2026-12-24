@@ -59,7 +59,7 @@ class BatchRunnerTest {
             return if (spec.pkg == "blocked.app") Outcome(false, error = "blocked.app is off limits", status = 403) else Outcome(true)
         }
         override fun sleep(ms: Long) { log += "sleep $ms" }
-        override fun settle(maxMs: Long): Settled { log += "settle"; return if (busy) Settled(maxMs, false) else Settled(120, true) }
+        override fun settle(maxMs: Long, afterLaunch: Boolean): Settled { log += if (afterLaunch) "settle launch" else "settle"; return if (busy) Settled(maxMs, false) else Settled(120, true) }
         override fun readUi(all: Boolean): Read {
             reads++
             log += if (all) "ui all" else "ui"
@@ -263,6 +263,9 @@ class BatchRunnerTest {
         run(dev, steps(mapOf("launch" to "com.android.settings"), mapOf("launch" to "https://example.com"),
             mapOf("launch" to mapOf("action" to "android.settings.WIFI_SETTINGS")), after = "none", extra = mapOf("settle" to false)))
         assertEquals(listOf("launch com.android.settings", "launch https://example.com", "launch android.settings.WIFI_SETTINGS"), dev.log)
+        val waits = FakeDevice()
+        run(waits, steps(mapOf("launch" to "com.android.settings"), mapOf("tap" to mapOf("x" to 1, "y" to 2))))
+        assertEquals(listOf("launch com.android.settings", "settle launch", "tap 1,2", "settle", "ui"), waits.log)
         val blocked = run(FakeDevice(), steps(mapOf("launch" to "blocked.app")))
         assertFalse(blocked.success)
         assertEquals(403, stepOut(blocked, 0)["status"])

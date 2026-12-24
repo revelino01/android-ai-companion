@@ -93,11 +93,13 @@ check "closing tree shows Settings" '.data.ui.app.package == "com.android.settin
 check "launch step has settledMs" '.data.steps[0].settledMs != null' "$R"
 
 say "ui_click by text"
-R=$(batch '{"steps":[{"ui_click":{"text":"Display"}}]}')
+R=$(batch '{"steps":[{"ui_click":{"text":"Network & internet"}}]}')
 brief "$R"
-check "ui_click Display ok" '.success == true and .data.steps[0].clicked != null' "$R"
+check "ui_click Network & internet ok" '.success == true and .data.steps[0].clicked != null' "$R"
 echo "$(texts "$R")" | head -c 400; echo
-if texts "$R" | grep -q 'brightness\|dark theme'; then ok "closing tree shows the Display screen"; else bad "closing tree shows the Display screen"; fi
+if texts "$R" | grep -q 'airplane\|internet'; then ok "closing tree shows the Network screen"; else bad "closing tree shows the Network screen"; fi
+R=$(batch '{"steps":[{"ui_click":{"text":"No such button here"}}]}')
+check "ui_click with no match fails with a reason" '.success == false and (.data.steps[0].error | test("matches"))' "$R"
 
 say "press back with repeat, then the tree id rules"
 R=$(batch '{"steps":[{"press":{"key":"back","repeat":2}}]}')
@@ -132,6 +134,14 @@ check "open Settings search" '.success == true' "$R"
 TREE=$(printf '%s' "$R" | jq -r '.data.ui.treeId')
 FIELD=$(printf '%s' "$R" | jq -r '[.data.ui | .. | objects | select(.editable == true) | .id] | first // empty')
 echo "tree $TREE field $FIELD"
+[ -n "$FIELD" ] && ok "closing tree after opening search shows the field" || {
+  bad "closing tree after opening search shows the field"
+  echo "Closing tree texts: $(texts "$R" | head -c 300)"
+  R=$(curl -s "$API/ui?filter=interactive")
+  TREE=$(printf '%s' "$R" | jq -r '.data.treeId')
+  FIELD=$(printf '%s' "$R" | jq -r '[.data | .. | objects | select(.editable == true) | .id] | first // empty')
+  echo "Fresh GET /ui: tree $TREE field $FIELD"
+}
 if [ -n "$FIELD" ]; then
   R=$(batch "{\"steps\":[{\"ui_set\":{\"treeId\":\"$TREE\",\"id\":$FIELD,\"text\":\"wifi\"}}]}")
   brief "$R"
@@ -168,7 +178,7 @@ check "filter all closing tree" '.success == true and .data.ui.treeId != null' "
 say "Settle timings"
 for s in true false; do
   T0=$(date +%s%N)
-  R=$(batch "{\"steps\":[{\"press\":\"home\"},{\"launch\":\"com.android.settings\"},{\"ui_click\":{\"text\":\"Display\"}},{\"press\":\"back\"}],\"settle\":$s}")
+  R=$(batch "{\"steps\":[{\"press\":\"home\"},{\"launch\":\"com.android.settings\"},{\"ui_click\":{\"text\":\"Network & internet\"}},{\"press\":\"back\"}],\"settle\":$s}")
   T1=$(date +%s%N)
   echo "settle=$s: $(( (T1 - T0) / 1000000 )) ms, $(printf '%s' "$R" | jq -c '[.data.steps[] | {op, ok, settledMs}]')"
 done
@@ -179,7 +189,7 @@ PY="python3 $CLI_DIR/companion.py"
 $PY press home --after none >/dev/null && ok "companion press home" || bad "companion press home"
 $PY batch '[{"launch":"com.android.settings"}]' > "$OUT/cli_batch.json" && ok "companion batch" || bad "companion batch"
 check "companion batch prints the closing tree" '.data.ui.app.package == "com.android.settings"' "$(cat "$OUT/cli_batch.json")"
-$PY ui interactive --find "Display" --click > "$OUT/cli_click.txt" && grep -q "Clicked node" "$OUT/cli_click.txt" && ok "companion ui --find --click" || { bad "companion ui --find --click"; tail -5 "$OUT/cli_click.txt"; }
+$PY ui interactive --find "Network & internet" --click > "$OUT/cli_click.txt" && grep -q "Clicked node" "$OUT/cli_click.txt" && ok "companion ui --find --click" || { bad "companion ui --find --click"; tail -5 "$OUT/cli_click.txt"; }
 $PY scroll down --after none >/dev/null && ok "companion scroll" || bad "companion scroll"
 $PY swipe $((SW/2)) $((SH*2/3)) $((SW/2)) $((SH/3)) --after none >/dev/null && ok "companion swipe" || bad "companion swipe"
 $PY tap $((SW/2)) 5 --after none >/dev/null && ok "companion tap" || bad "companion tap"
@@ -196,6 +206,9 @@ R=$(bash "$TMP/companion.sh" tap $((SW/2)) $((SH/2)))
 check "companion.sh tap goes through /batch" '.success == true and .data.steps[0].op == "tap"' "$R"
 R=$(bash "$TMP/companion.sh" scroll down)
 check "companion.sh scroll goes through /batch" '.data.steps[0].op == "scroll"' "$R"
+
+say "Settle log (ClawSettle)"
+adb logcat -d -s ClawSettle:D | tail -150
 
 say "Collect"
 batch '{"steps":[{"press":"home"}],"after":"none"}' >/dev/null

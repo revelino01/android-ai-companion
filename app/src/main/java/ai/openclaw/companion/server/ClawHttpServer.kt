@@ -646,8 +646,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
             override fun launch(spec: BatchRunner.Launch): BatchRunner.Outcome = this@ClawHttpServer.launch(spec)
             override fun lastFailure(): String? = ClawAccessibilityService.takeFailure()
             override fun sleep(ms: Long) = Thread.sleep(ms)
-            override fun settle(maxMs: Long): BatchRunner.Settled =
-                service.awaitSettled(maxMs).let { (ms, quiet) -> BatchRunner.Settled(ms, quiet) }
+            override fun settle(maxMs: Long, afterLaunch: Boolean): BatchRunner.Settled =
+                service.awaitSettled(maxMs, afterLaunch).let { (ms, quiet) -> BatchRunner.Settled(ms, quiet) }
             override fun readUi(all: Boolean): BatchRunner.Read = try {
                 val data = readUiTree(service, if (all) UiTreeFilter.Mode.ALL else UiTreeFilter.Mode.INTERACTIVE)
                 BatchRunner.Read.Ok(data["treeId"] as String?, data)
