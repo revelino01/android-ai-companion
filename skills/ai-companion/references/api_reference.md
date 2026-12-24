@@ -34,7 +34,7 @@ Returns runtime status, active ports (HTTP + parallel binary servers), and subsy
 There is no token. Instead, the person sets limits on Claw Companion's **App access** screen, and every port obeys them at once:
 - **Apps**: no limits (default), block the ticked apps, or only allow the ticked apps. While an app is off limits, routes that see it answer `403` with a message naming the app: `/ui`, `/ui/find`, `/screenshot` and `/parse`. In `/batch`, each step on that app stops the batch with `"status": 403` (`press` with `back`, `home` or `recents` still works), and the closing look is refused with `afterError`. `/intent` and the `launch` step answer `403` when the app they would open is off limits. The frame port answers status `4` (BLOCKED) with no pixels, and the input port answers status `4` for touches and non-escape keys.
 - While app limits are on, Claw Companion's own screens are always off limits, so the API can't change these settings.
-- **Phone data**: switches for read SMS, send SMS, contacts, call log, notifications, clipboard and settings changes (`POST`/`DELETE /settings/...`). All on by default; a route that is switched off answers `403`.
+- **Phone data**: switches for read SMS, contacts, call log, notifications, clipboard and settings changes (`POST`/`DELETE /settings/...`). All on by default; a route that is switched off answers `403`.
 - `back`, `home` and `recents` always work, so you can leave a blocked app. On a 403, go home or open an allowed app; don't retry.
 
 ### `GET /device`
@@ -115,7 +115,7 @@ Search for visible nodes by identifier or text.
 
 Every action on the screen goes through `POST /batch`, even a single tap. A batch is one action or a short sequence of up to 8, and every answer ends with a look at the screen it left, so you never need a second request to see what happened.
 
-The old single action routes are gone (the binary input port in section 6 still takes single raw touches for streaming clients): `/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set` and `/parse/tap` answer `410` with the `/batch` step to use instead. Reads (`/ui`, `/ui/find`, `/screenshot`, `/parse`, `/device`, `/health`) and the other routes (`/intent`, `/sms/send`, `/clipboard`, `/settings/...`, `/notifications/...`) are unchanged.
+The old single action routes are gone (the binary input port in section 6 still takes single raw touches for streaming clients): `/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set` and `/parse/tap` answer `410` with the `/batch` step to use instead. Reads (`/ui`, `/ui/find`, `/screenshot`, `/parse`, `/device`, `/health`) and the other routes (`/intent`, `/clipboard`, `/settings/...`, `/notifications/...`) are unchanged.
 
 - **Request Body**:
   ```json
@@ -282,9 +282,8 @@ Clears all non-ongoing notifications.
 - **GET**: Returns `{"data": {"text": "..."}}`
 - **POST**: Sets device clipboard: `{"text": "copied text"}`
 
-### `GET /sms` & `POST /sms/send`
-- **GET**: `?limit=25`
-- **POST**: `{"phone": "+1234567890", "message": "Text"}`
+### `GET /sms`
+- `?limit=25`: recent messages, newest first. Read only.
 
 ### `GET /contacts`
 - `?q=name&limit=50`

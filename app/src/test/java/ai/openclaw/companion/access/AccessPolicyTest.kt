@@ -58,8 +58,8 @@ class AccessPolicyTest {
 
     @Test
     fun featuresAreOnUntilTurnedOff() {
-        val p = AccessPolicy(featuresOff = setOf(Feature.SMS_SEND))
-        assertTrue(blocked(p.feature(Feature.SMS_SEND)))
+        val p = AccessPolicy(featuresOff = setOf(Feature.CONTACTS))
+        assertTrue(blocked(p.feature(Feature.CONTACTS)))
         assertFalse(blocked(p.feature(Feature.SMS_READ)))
     }
 

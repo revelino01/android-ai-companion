@@ -112,9 +112,8 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
                 uri == "/notifications/dismiss" && method == Method.POST -> dismissNotification(session)
                 uri == "/notifications/dismiss/all" && method == Method.POST -> dismissAllNotifications()
 
-                // ─── SMS ────────────────────────────────────
+                // ─── SMS (read only) ─────────────────────────
                 uri == "/sms" && method == Method.GET -> getSms(params)
-                uri == "/sms/send" && method == Method.POST -> sendSms(session)
 
                 // ─── Contacts ──────────────────────────────
                 uri == "/contacts" && method == Method.GET -> getContacts(params)
@@ -156,7 +155,6 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
     private fun accessGate(uri: String, method: Method): Response? {
         val feature = when {
             uri == "/sms" -> AccessPolicy.Feature.SMS_READ
-            uri == "/sms/send" -> AccessPolicy.Feature.SMS_SEND
             uri == "/contacts" -> AccessPolicy.Feature.CONTACTS
             uri == "/calls" -> AccessPolicy.Feature.CALL_LOG
             uri.startsWith("/notifications") -> AccessPolicy.Feature.NOTIFICATIONS
@@ -809,21 +807,6 @@ class ClawHttpServer(port: Int, private val context: Context) : NanoHTTPD("127.0
         }
 
         return json(ApiResponse(true, conversations))
-    }
-
-    private fun sendSms(session: IHTTPSession): Response {
-        val body = parseJsonBody(session)
-            ?: return errorResponse(400, "Invalid request")
-        val address = body["phone"] ?: body["address"] ?: return errorResponse(400, "Missing phone or address")
-        val text = body["message"] ?: body["text"] ?: return errorResponse(400, "Missing message or text")
-
-        return try {
-            val smsManager = android.telephony.SmsManager.getDefault()
-            smsManager.sendMultipartTextMessage(address, null, smsManager.divideMessage(text), null, null)
-            json(ApiResponse(true))
-        } catch (e: Exception) {
-            errorResponse(500, "Failed to send SMS: ${e.message}")
-        }
     }
 
     // ─── Contacts ─────────────────────────────────────────────

@@ -33,6 +33,22 @@ android {
         }
     }
 
+    // Release signing: CI writes the keystore from the repo secrets and passes these four
+    // values as environment variables (see docs/signing.md). Without them, release builds
+    // come out unsigned and debug builds are unaffected.
+    val releaseKeystore = System.getenv("AIC_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    val releaseSigning = if (releaseKeystore != null && file(releaseKeystore).exists()) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = System.getenv("AIC_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("AIC_KEY_ALIAS")
+            keyPassword = System.getenv("AIC_KEY_PASSWORD")
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    } else null
+
     buildTypes {
         debug {
             isMinifyEnabled = false
@@ -44,6 +60,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            releaseSigning?.let { signingConfig = it }
         }
     }
 

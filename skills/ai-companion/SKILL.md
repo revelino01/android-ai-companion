@@ -111,7 +111,7 @@ Run `companion -h` for top-level help or `companion <command> -h` for command-sp
 | `parse` | `[--find <text>] [--click] [--lines]` | Detect text and icons from screen pixels, for screens the UI tree cannot describe. `--lines` prints one compact line per element. `-parse` APK only |
 | `notifications` | `[--dismiss <key>] [--dismiss-all]` | Read active notifications or dismiss them |
 | `clipboard` | `[text]` | Get clipboard contents or set clipboard text |
-| `sms` | `[--limit 25] [--send-to <phone> --message <text>]` | Read recent SMS messages or send an SMS |
+| `sms` | `[--limit 25]` | Read recent SMS messages (read only) |
 | `contacts` | `[query] [--query <q>] [--limit 50]` | Search device contacts |
 | `calls` | `[limit] [--limit 25]` | Read recent call logs |
 | `stop` | — | Stop the companion foreground service |

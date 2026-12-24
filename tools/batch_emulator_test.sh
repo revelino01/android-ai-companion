@@ -82,6 +82,23 @@ check "POST /intent still opens an app" '.success == true' "$R"
 sleep 2
 
 fresh_settings() { adb shell am force-stop com.android.settings; adb shell am force-stop com.google.android.settings.intelligence; }
+say "SMS: read only, no send permission or route"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST $API/sms/send -H 'Content-Type: application/json' -d '{"phone":"+10000000000","message":"x"}')
+[ "$code" = 404 ] && ok "POST /sms/send -> 404" || bad "POST /sms/send -> $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$API/sms?limit=1")
+[ "$code" = 200 ] && ok "GET /sms -> 200" || bad "GET /sms -> $code"
+PERMS=$(adb shell dumpsys package $PKG | tr -d '\r')
+if printf '%s' "$PERMS" | grep -q 'android.permission.SEND_SMS'; then bad "SEND_SMS still requested"; else ok "SEND_SMS not requested"; fi
+printf '%s' "$PERMS" | grep -q 'android.permission.READ_SMS' && ok "READ_SMS still requested" || bad "READ_SMS missing"
+R=$(python3 "$CLI_DIR/companion.py" sms --limit 1 2>&1)
+check "companion.py sms reads" '.success == true' "$R"
+python3 "$CLI_DIR/companion.py" sms --send-to 1 --message x >/dev/null 2>&1 && bad "companion.py still takes --send-to" || ok "companion.py has no --send-to"
+
+say "Accessibility service description"
+A11Y=$(adb shell dumpsys accessibility | tr -d '\r')
+printf '%s' "$A11Y" | grep -i "ai agents" | head -3
+printf '%s' "$A11Y" | grep -qi "ai agents" && ok "service shows its description" || echo "NOTE: dumpsys accessibility doesn't print the description on this image"
+
 say "Launch + closing UI tree (default after)"
 fresh_settings
 batch '{"steps":[{"press":"home"}],"after":"none"}' >/dev/null

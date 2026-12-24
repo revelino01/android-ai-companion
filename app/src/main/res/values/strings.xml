@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">AI Companion</string>
-    <string name="accessibility_description">Allows AI assistants to inspect the screen, perform gestures, and interact with apps on your behalf.</string>
+    <string name="accessibility_summary">Lets AI agents you connect read the screen and tap for you</string>
+    <string name="accessibility_description">AI Companion lets AI agents that you connect to it read what is on the screen and tap, swipe and type for you. Agents reach it through a local API on this phone (port 18790), and it acts only when an agent sends a request. AI Companion doesn\'t send screen content anywhere by itself. You can block apps or switch off phone data in App access, and turning this service off stops all screen control.</string>
     <string name="notification_channel_name">AI Companion Service</string>
     <string name="notification_channel_description">Keeps AI Companion running</string>
     <string name="service_notification_title">AI Companion Active</string>

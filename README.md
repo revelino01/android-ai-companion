@@ -1,6 +1,6 @@
 # 🤖 AI Companion
 
-A lightweight, high-performance Android companion app for autonomous AI agents (OpenClaw, Claude Computer Use, AutoGPT, LangChain, local LLMs, Termux agents, etc.) — provides a fast, secure local HTTP API for accessibility hierarchy inspection, UI automation gestures, screenshot capture, notifications, clipboard, SMS, calls, and device control.
+A lightweight, high-performance Android companion app for autonomous AI agents (OpenClaw, Claude Computer Use, AutoGPT, LangChain, local LLMs, Termux agents, etc.) — provides a fast, secure local HTTP API for accessibility hierarchy inspection, UI automation gestures, screenshot capture, notifications, clipboard, reading SMS, call logs, and device control.
 
 ## Overview
 
@@ -18,8 +18,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 | `/notifications` | GET | Get recent active notifications |
 | `/notifications/dismiss` | POST | Dismiss a single notification by `key` |
 | `/notifications/dismiss/all` | POST | Dismiss all notifications |
-| `/sms` | GET | Read SMS messages (`?limit=25`) |
-| `/sms/send` | POST | Send SMS |
+| `/sms` | GET | Read SMS messages (`?limit=25`), read only |
 | `/contacts` | GET | Search contacts (`?q=name&limit=50`) |
 | `/calls` | GET | Read call logs (`?limit=25`) |
 | `/clipboard` | GET/POST | Read or write device clipboard |
@@ -35,7 +34,7 @@ AI Companion runs entirely on your Android device as a foreground service with a
 
 The single action routes (`/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `/type`, `/ui/click`, `/ui/set`, `/parse/tap`) were removed so that every agent, even a weak one, acts through `/batch` and gets the new screen back. They answer `410` with the `/batch` step to use instead. The one exception is the fast binary input port (`18792`), which still takes single raw taps, swipes and keys for streaming clients such as `fast_client.py`.
 
-**App access** (in the app): block chosen apps or allow only chosen apps, and switch off SMS, contacts, call log, notifications, clipboard or settings changes. Every port obeys it at once and answers `403` (or status `4` on the binary ports) for anything off limits. Back, home and recents always work. While app limits are on, the API can't use Claw Companion's own screens.
+**App access** (in the app): block chosen apps or allow only chosen apps, and switch off reading SMS, contacts, call log, notifications, clipboard or settings changes. Every port obeys it at once and answers `403` (or status `4` on the binary ports) for anything off limits. Back, home and recents always work. While app limits are on, the API can't use Claw Companion's own screens.
 
 ## Setup
 
@@ -43,7 +42,7 @@ The single action routes (`/tap`, `/swipe`, `/longpress`, `/scroll`, `/press`, `
 2. Enable **Accessibility Service** for AI Companion.
 3. Enable **Notification Access** for AI Companion.
 4. Enable **Draw Over Other Apps** (Overlay).
-5. Grant SMS, Contacts, and Call Log permissions when prompted.
+5. Grant Read SMS, Contacts, and Call Log permissions when prompted.
 6. *(Optional)* For secure/global settings editing:
    ```bash
    adb shell pm grant ai.openclaw.companion android.permission.WRITE_SECURE_SETTINGS
@@ -183,6 +182,8 @@ python tools/export_icon_detect.py
 
 The export step above is only needed for the `-parse` build.
 
+CI signs release APKs with one release key kept in the repo secrets. [docs/signing.md](docs/signing.md) has the steps to make the key and add the secrets.
+
 ## License
 
 The source code is [MIT](LICENSE).
@@ -194,4 +195,4 @@ The `-parse` APK also contains the `icon_detect` model from [microsoft/OmniParse
 - Android 8.0+ (API 26)
 - The `-parse` APK additionally needs a 64-bit ARM (arm64-v8a) device
 - No root required
-- Permissions: Accessibility, Notification Access, SMS, Contacts, Call Log
+- Permissions: Accessibility, Notification Access, Read SMS, Contacts, Call Log

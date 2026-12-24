@@ -16,7 +16,7 @@ package ai.openclaw.companion.access
  * While app limits are on (BLOCK or ALLOW), Claw Companion's own screens are always
  * off limits, so an agent can't change these settings by tapping through them.
  *
- * Phone data routes (SMS, contacts, call log, notifications, clipboard, settings changes)
+ * Phone data routes (reading SMS, contacts, call log, notifications, clipboard, settings changes)
  * each have their own switch, all on by default. Pure Kotlin, JVM testable.
  */
 data class AccessPolicy(
@@ -36,7 +36,6 @@ data class AccessPolicy(
 
     enum class Feature(val wire: String, val label: String) {
         SMS_READ("sms_read", "Read SMS"),
-        SMS_SEND("sms_send", "Send SMS"),
         CONTACTS("contacts", "Contacts"),
         CALL_LOG("call_log", "Call log"),
         NOTIFICATIONS("notifications", "Notifications"),

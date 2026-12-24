@@ -141,7 +141,6 @@ class MainActivity : AppCompatActivity() {
     private fun requestRuntimePermissions() {
         val permissions = mutableListOf(
             Manifest.permission.READ_SMS,
-            Manifest.permission.SEND_SMS,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.READ_CALL_LOG,
         )

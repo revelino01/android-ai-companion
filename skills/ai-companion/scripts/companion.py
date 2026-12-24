@@ -236,11 +236,9 @@ def main():
     clip_parser.add_argument("text", nargs="?", help="Text to set. If omitted, gets clipboard")
 
     # sms
-    sms_parser = subparsers.add_parser("sms", help="Read or send SMS")
+    sms_parser = subparsers.add_parser("sms", help="Read recent SMS messages")
     sms_parser.add_argument("limit_pos", nargs="?", type=int, default=None, metavar="limit", help="Optional positional limit")
     sms_parser.add_argument("--limit", type=int, default=25, help="Number of messages to read (default: 25)")
-    sms_parser.add_argument("--send-to", help="Phone number to send SMS to")
-    sms_parser.add_argument("--message", help="SMS text content")
 
     # contacts
     contacts_parser = subparsers.add_parser("contacts", help="Search device contacts")
@@ -459,11 +457,8 @@ def main():
         print(json.dumps(res, indent=2))
 
     elif args.command == "sms":
-        if args.send_to and args.message:
-            res = make_request(base_url, "/sms/send", method="POST", data={"phone": args.send_to, "message": args.message})
-        else:
-            limit = args.limit_pos if args.limit_pos is not None else args.limit
-            res = make_request(base_url, f"/sms?limit={limit}")
+        limit = args.limit_pos if args.limit_pos is not None else args.limit
+        res = make_request(base_url, f"/sms?limit={limit}")
         print(json.dumps(res, indent=2))
 
     elif args.command == "contacts":

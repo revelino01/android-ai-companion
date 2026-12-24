@@ -1,10 +1,12 @@
 name: Batch emulator test
 
-# Builds the standard debug APK and checks POST /batch on an x86_64 Android 14 emulator:
-# every action step, the closing look, settling, the removed single routes and the CLI.
+# Builds the standard APK and checks POST /batch on an x86_64 Android 14 emulator:
+# every action step, the closing look, settling, the removed single routes, SMS being
+# read only, and the CLI. Runs twice: on the debug build, and on the minified release
+# build signed with a throwaway test key (the real release key stays in the repo secrets).
 on:
   push:
-    branches: [feat/batch-only]
+    branches: [feat/batch-only, feat/release-signing]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +16,11 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [debug, release]
+    name: emulator (${{ matrix.build }})
     steps:
       - uses: actions/checkout@v4
 
@@ -35,14 +42,33 @@ jobs:
         run: ./gradlew testStandardDebugUnitTest
 
       - name: Build debug APK
+        if: matrix.build == 'debug'
         run: |
           ./gradlew assembleStandardDebug
           cp app/build/outputs/apk/standard/debug/*.apk app.apk
 
-      - name: Upload debug APK
+      - name: Build release APK with a throwaway test key
+        if: matrix.build == 'release'
+        run: |
+          PASS=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storetype PKCS12 -alias test \
+            -keyalg RSA -keysize 2048 -validity 1 -storepass "$PASS" -keypass "$PASS" -dname "CN=CI test key"
+          export KEYSTORE_BASE64=$(base64 -w0 "$RUNNER_TEMP/test.jks")
+          export AIC_KEYSTORE_PASSWORD=$PASS AIC_KEY_ALIAS=test AIC_KEY_PASSWORD=$PASS
+          rm "$RUNNER_TEMP/test.jks"
+          bash tools/ci_sign_release.sh Standard standard
+          cp app/build/outputs/apk/standard/release/*.apk app.apk
+
+      - name: Check the missing-secrets path skips cleanly
+        if: matrix.build == 'release'
+        run: |
+          GITHUB_OUTPUT=$RUNNER_TEMP/out.txt bash tools/ci_sign_release.sh Standard standard
+          grep -qx 'signed=false' "$RUNNER_TEMP/out.txt"
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ai-companion-debug-standard
+          name: ai-companion-${{ matrix.build }}-standard-emulator
           path: app.apk
 
       - name: Enable KVM
@@ -67,6 +93,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: batch-emulator-results
+          name: batch-emulator-results-${{ matrix.build }}
           path: out
           if-no-files-found: warn

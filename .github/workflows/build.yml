@@ -123,6 +123,25 @@ jobs:
           path: app/build/outputs/apk/${{ matrix.flavor }}/debug/*.apk
           if-no-files-found: error
 
+      # Signs with the one release key kept in the repo secrets (docs/signing.md).
+      # With no secrets, this step says so and skips; the debug APK above still builds.
+      - name: Build signed release APK
+        id: release_apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          AIC_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AIC_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          AIC_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash tools/ci_sign_release.sh ${{ matrix.task }} ${{ matrix.flavor }}
+
+      - name: Upload signed release APK artifact
+        if: steps.release_apk.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-companion-release-${{ matrix.flavor }}
+          path: app/build/outputs/apk/${{ matrix.flavor }}/release/*.apk
+          if-no-files-found: error
+
   release:
     needs: [version, build]
     if: github.ref == 'refs/heads/main'
@@ -139,11 +158,23 @@ jobs:
         with:
           path: artifacts
 
+      # Releases ship the signed release APKs. Until the signing secrets are added,
+      # they fall back to the debug APKs, which CI signs with a new throwaway key each run.
       - name: Rename APKs with version
+        id: apks
         run: |
           VERSION="${{ needs.version.outputs.version }}"
-          cp artifacts/ai-companion-debug-standard/*.apk "ai-companion-${VERSION}.apk"
-          cp artifacts/ai-companion-debug-parse/*.apk "ai-companion-${VERSION}-parse.apk"
+          if ls artifacts/ai-companion-release-standard/*.apk >/dev/null 2>&1 && ls artifacts/ai-companion-release-parse/*.apk >/dev/null 2>&1; then
+            KIND=release
+            NOTE="Signed with the project's release key, so each new release installs over the last one."
+          else
+            KIND=debug
+            NOTE="Debug build: the release signing secrets aren't set, so this APK has a one-off key and won't update an earlier install."
+            echo "::warning title=Debug APKs released::The release signing secrets aren't set, so this release ships debug APKs. See docs/signing.md."
+          fi
+          cp artifacts/ai-companion-${KIND}-standard/*.apk "ai-companion-${VERSION}.apk"
+          cp artifacts/ai-companion-${KIND}-parse/*.apk "ai-companion-${VERSION}-parse.apk"
+          echo "note=$NOTE" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -155,6 +186,8 @@ jobs:
             
             Android companion app for AI agents — replaces ADB with a fast local HTTP automation API.
             
+            ${{ steps.apks.outputs.note }}
+
             ### Which APK
             - `ai-companion-<version>.apk`: no `/parse`, any CPU, MIT.
             - `ai-companion-<version>-parse.apk`: adds `/parse`, arm64 only, AGPL-3.0 (includes the OmniParser V2 icon detector). Source: this repository at this tag.
@@ -166,7 +199,7 @@ jobs:
             4. Start the service — runs on `http://localhost:18790`
             
             ### API Endpoints
-            `/ui` `/batch` (every action: tap, swipe, type, press, click...) `/intent` `/screenshot` `/parse` `/notifications` `/sms` `/contacts` `/calls` `/clipboard` `/device` `/packages`
+            `/ui` `/batch` (every action: tap, swipe, type, press, click...) `/intent` `/screenshot` `/parse` `/notifications` `/sms` (read only) `/contacts` `/calls` `/clipboard` `/device` `/packages`
           files: ai-companion-*.apk
           draft: false
           prerelease: false
